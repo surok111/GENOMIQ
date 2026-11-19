@@ -9,8 +9,21 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.core.config import settings
 from app.db.models import Base
+
+
+def _task_database_url() -> str:
+    """Resolve the task store. Does not read DATABASE_URL and does not connect yet."""
+    import sys
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[3] / "src"
+    if str(src) not in sys.path:
+        sys.path.insert(0, str(src))
+    from dbconfig import gateway_database_url, validate_database_configuration
+
+    validate_database_configuration()
+    return gateway_database_url()
 
 
 def _create_engine(database_url: str) -> AsyncEngine:
@@ -37,7 +50,7 @@ def _create_engine(database_url: str) -> AsyncEngine:
     )
 
 
-_db_url = settings.DATABASE_URL.get_secret_value()
+_db_url = _task_database_url()
 engine: AsyncEngine = _create_engine(_db_url)
 
 AsyncSessionLocal: async_sessionmaker[AsyncSession] = async_sessionmaker(
