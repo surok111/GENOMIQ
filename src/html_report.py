@@ -6,7 +6,7 @@ Critical alerts, doctor's note, PHI-safe header, print-friendly CSS.
 import html
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -523,6 +523,18 @@ def _gene_card(result: dict, status_kind: str) -> str:
                     {detail_boxes}
                 </div>
             """
+        unmatched = result.get("unmatched_parts") or []
+        unmatched_html = ""
+        if result.get("coverage_note"):
+            unmatched_html = (
+                f'<div class="note">{_esc(result["coverage_note"])}</div>'
+            )
+        elif unmatched:
+            shown = "; ".join(str(part) for part in unmatched)
+            unmatched_html = (
+                '<div class="note">Не сопоставлено с таблицей генотипов: '
+                f"{_esc(shown)}. Вывод по этому фрагменту не сделан.</div>"
+            )
         return f"""
         <article class="card matched {risk_class}" id="gene-{gene_id}">
             <div class="card-head">
@@ -534,6 +546,7 @@ def _gene_card(result: dict, status_kind: str) -> str:
             </div>
             {comment_html}
             {cards_inner}
+            {unmatched_html}
             {recs_html}
             {mthfr_note}
             {more}
@@ -1262,6 +1275,11 @@ def _report_css() -> str:
 
 
 
+def _embed_knowledge_base(data) -> str:
+    """JSON safe for embedding inside an HTML script tag."""
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+
+
 def _load_knowledge_base_embed() -> str:
     """Load KB JSON safe for embedding inside an HTML <script> tag."""
     path = Path(BASE_PATH)
@@ -1270,7 +1288,7 @@ def _load_knowledge_base_embed() -> str:
     raw = path.read_text(encoding="utf-8")
     # Validate + compact; escape '<' so "</script>" cannot break out.
     data = json.loads(raw)
-    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    return _embed_knowledge_base(data)
 
 
 def _original_recommendation_for_result(r: dict) -> str:
@@ -1639,7 +1657,67 @@ def _manual_gene_entry_ui(kb_json: Optional[str] = None) -> str:
       return null;
     }
 
-    function collectRecommendations(gene, phenotype, matchedRow) {
+    function bulletApplies(bullet, genotype) {
+      var text = String(bullet || "");
+      var gt = String(genotype || "");
+      var gtStars = {};
+      var gtStarList = gt.match(/\*\d+/g) || [];
+      for (var i = 0; i < gtStarList.length; i++) gtStars[gtStarList[i]] = 1;
+      var gtIso = {};
+      var gtIsoList = gt.match(/E[234]/gi) || [];
+      for (var j = 0; j < gtIsoList.length; j++) gtIso[gtIsoList[j].toUpperCase()] = 1;
+      var prefix = text.split(":")[0];
+      if (/^\s*\*/.test(prefix)) {
+        var chunks = prefix.split(/,|или|;/);
+        var starOk = false;
+        for (var c = 0; c < chunks.length; c++) {
+          var stars = chunks[c].match(/\*\d+/g) || [];
+          var uniq = {};
+          for (var s = 0; s < stars.length; s++) uniq[stars[s]] = 1;
+          var keys = Object.keys(uniq);
+          if (!keys.length) continue;
+          var same = keys.length === Object.keys(gtStars).length;
+          for (var k = 0; k < keys.length && same; k++) if (!gtStars[keys[k]]) same = false;
+          if (same) starOk = true;
+        }
+        if (!starOk) return false;
+      }
+      var head = text.slice(0, 80);
+      var paren = head.match(/\(([^)]*)\)/);
+      if (paren) {
+        var parenStars = paren[1].match(/\*\d+/g) || [];
+        if (parenStars.length) {
+          var hit = false;
+          for (var p = 0; p < parenStars.length; p++) if (gtStars[parenStars[p]]) hit = true;
+          if (!hit) return false;
+        }
+      }
+      if (/^\s*E[234]/i.test(prefix)) {
+        var isoChunks = prefix.split(/или|,|;/);
+        var isoOk = false;
+        for (var n = 0; n < isoChunks.length; n++) {
+          var found = {};
+          var isos = isoChunks[n].match(/E[234]/gi) || [];
+          for (var q = 0; q < isos.length; q++) found[isos[q].toUpperCase()] = 1;
+          var isoKeys = Object.keys(found);
+          if (!isoKeys.length) continue;
+          var isoSame = isoKeys.length === Object.keys(gtIso).length;
+          for (var t = 0; t < isoKeys.length && isoSame; t++) if (!gtIso[isoKeys[t]]) isoSame = false;
+          if (isoSame) isoOk = true;
+        }
+        if (!isoOk) return false;
+      }
+      var carrier = text.match(/носител\S*\s+([^,;(]{0,24})/i);
+      if (carrier) {
+        var required = carrier[1].match(/E[234]/gi) || [];
+        for (var r = 0; r < required.length; r++) {
+          if (!gtIso[required[r].toUpperCase()]) return false;
+        }
+      }
+      return true;
+    }
+
+    function collectRecommendations(gene, phenotype, matchedRow, genotype) {
       var recs = [];
       var seen = {};
       function add(t) {
@@ -1688,7 +1766,8 @@ def _manual_gene_entry_ui(kb_json: Optional[str] = None) -> str:
         var bullets = sections[si].bullets || [];
         for (var bi = 0; bi < bullets.length; bi++) {
           var b = stripMd(String(bullets[bi] || ""));
-          if (/рекоменд|замен|избег|противопоказ|снизить|доз/i.test(b)) add(b);
+          if (/рекоменд|замен|избег|противопоказ|снизить|доз/i.test(b) &&
+              bulletApplies(b, genotype)) add(b);
         }
       }
       return recs;
@@ -1721,7 +1800,7 @@ def _manual_gene_entry_ui(kb_json: Optional[str] = None) -> str:
       var acmg = hit.acmg || rowGet(hit.row, ["acmg"]);
       var level = riskLevel(acmg, risk);
       var color = levelColor(level);
-      var recs = collectRecommendations(gene, pheno, hit.row).filter(function (r) {
+      var recs = collectRecommendations(gene, pheno, hit.row, hit.displayGt || genotype).filter(function (r) {
         return r && r !== "Специфических рекомендаций нет";
       });
       var recHtml = "";
@@ -1873,6 +1952,11 @@ def generate_html_report(rep: dict, output_path: str):
     patient_id, raw_file = _safe_header_identity(rep)
     file_name = _esc(raw_file)
     run_id = str(rep.get("run_id") or rep.get("Run_ID") or "").strip()
+    version_id = str(rep.get("knowledge_base_version_id") or "unversioned")
+    snapshot_id = str(rep.get("knowledge_base_snapshot_id") or "").strip()
+    generated_at = str(
+        rep.get("generated_at") or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    )
     meta_bits = []
     if patient_id:
         meta_bits.append(
@@ -1892,6 +1976,19 @@ def generate_html_report(rep: dict, output_path: str):
         f'<span class="meta-item"><span class="meta-key">Date</span>'
         f'<span class="meta-val">{_esc(now)}</span></span>'
     )
+    meta_bits.append(
+        f'<span class="meta-item"><span class="meta-key">KB version</span>'
+        f'<span class="meta-val">{_esc(version_id)}</span></span>'
+    )
+    if snapshot_id:
+        meta_bits.append(
+            f'<span class="meta-item"><span class="meta-key">KB snapshot</span>'
+            f'<span class="meta-val">{_esc(snapshot_id)}</span></span>'
+        )
+    meta_bits.append(
+        f'<span class="meta-item"><span class="meta-key">Generated</span>'
+        f'<span class="meta-val">{_esc(generated_at)}</span></span>'
+    )
     meta_bar = "".join(meta_bits)
     alerts_html = _render_critical_alerts(results)
     doctors_html = _render_doctors_note(results)
@@ -1900,7 +1997,10 @@ def generate_html_report(rep: dict, output_path: str):
     found_count = stats.get("matched", 0) + stats.get("matched_annotation_only", 0)
     attention_count = len(collect_critical_alerts(results))
 
-    manual_ui = _manual_gene_entry_ui(_load_knowledge_base_embed())
+    embedded = rep.get("knowledge_base")
+    manual_ui = _manual_gene_entry_ui(
+        _embed_knowledge_base(embedded) if isinstance(embedded, list) else _load_knowledge_base_embed()
+    )
     gene_section = f"""
   <section class="gene-section">
     <h2>Интерпретированные гены</h2>
@@ -1926,6 +2026,9 @@ def generate_html_report(rep: dict, output_path: str):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="knowledge_base_version_id" content="{_esc(version_id)}">
+{f'<meta name="knowledge_base_snapshot_id" content="{_esc(snapshot_id)}">' if snapshot_id else ""}
+<meta name="generated_at" content="{_esc(generated_at)}">
 <title>GenomIQ — {file_name}</title>
 <style>
 {_report_css()}

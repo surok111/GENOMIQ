@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from .paths import DB_PATH, ensure_dirs
+from .paths import ensure_dirs
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS genes (
@@ -122,7 +122,12 @@ def _dumps(value: Any) -> str:
 class GeneStore:
     def __init__(self, path: Path | None = None):
         ensure_dirs()
-        self.path = Path(path) if path else DB_PATH
+        if path:
+            self.path = Path(path)
+        else:
+            from dbconfig import gene_database_path
+
+            self.path = gene_database_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.path))
         self.conn.row_factory = sqlite3.Row

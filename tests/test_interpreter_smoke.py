@@ -120,9 +120,9 @@ class InterpreterSmokeTest(unittest.TestCase):
         from html_report import generate_html_report
 
         genes = [
-            interpret_gene({"gene": "F5", "result": "CT", "comment": ""}, self.index),
+            interpret_gene({"gene": "F5", "result": "Лейден (гетерозигота)", "comment": ""}, self.index),
             interpret_gene({"gene": "CYP2C19", "result": "*1/*2", "comment": ""}, self.index),
-            interpret_gene({"gene": "MTHFR", "result": "TT", "comment": ""}, self.index),
+            interpret_gene({"gene": "MTHFR", "result": "C677T (гомозигота)", "comment": ""}, self.index),
             interpret_gene({"gene": "SLCO1B1", "result": "TC", "comment": ""}, self.index),
         ]
         alerts = collect_critical_alerts(genes)

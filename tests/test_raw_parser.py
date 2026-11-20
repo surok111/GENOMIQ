@@ -138,13 +138,15 @@ class RawParserTest(unittest.TestCase):
             self.assertIn(genes["F5"]["result"], {"CT", "C/T", "TC"})
 
     def test_unknown_genes(self):
-        self.assertNotIn("VKORC1", self.index)
-        text = "##fileformat=VCFv4.2\nVKORC1: -1639 G>A\n"
+        # VKORC1 is in the knowledge base (group9). FAKEGENE1 still matches the
+        # parser's gene pattern and is absent from the index.
+        self.assertNotIn("FAKEGENE1", self.index)
+        text = "##fileformat=VCFv4.2\nFAKEGENE1: -1639 G>A\n"
         patients = parse_raw_lab_report(text)
-        self.assertTrue(any(p["gene"] == "VKORC1" for p in patients))
+        self.assertTrue(any(p["gene"] == "FAKEGENE1" for p in patients))
         results = [interpret_gene(p, self.index) for p in patients]
-        vkor = next(r for r in results if r["gene"] == "VKORC1")
-        self.assertEqual(vkor["status"], "not_in_knowledge_base")
+        unknown = next(r for r in results if r["gene"] == "FAKEGENE1")
+        self.assertEqual(unknown["status"], "not_in_knowledge_base")
         rep = {
             "file": "unknown_genes.txt",
             "stats": {
@@ -160,7 +162,7 @@ class RawParserTest(unittest.TestCase):
             generate_html_report(rep, str(out))
             html = out.read_text(encoding="utf-8")
         self.assertIn("missing_genes", html)
-        self.assertIn("VKORC1", html)
+        self.assertIn("FAKEGENE1", html)
 
     def test_hell_file(self):
         self.assertTrue(looks_like_raw_lab(self.text_hell, str(SAMPLE_HELL)))
