@@ -1,11 +1,16 @@
 """
 migrate_to_pg.py — load parsed_knowledge_base_clean.json into PostgreSQL.
 
+Schema changes belong to ``python run.py kb-migrate``. This script is a data
+load. Its schema statement still drops the six clinical tables before insert.
+Do not use it to upgrade a database that already has knowledge-base history.
+
 Usage (from repo root):
   python src/migrate_to_pg.py
 
-Requires DATABASE_URL in .env, e.g.:
-  DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/postgres
+Requires KNOWLEDGE_DATABASE_URL. When GENOMIQ_ENV is not production and that
+setting is absent, DATABASE_URL is used for this script only. Example:
+  KNOWLEDGE_DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/genomiq_knowledge
 
 Tables: kb_groups, kb_genes, kb_sections, kb_genotypes, kb_pgx, kb_recommendations.
 The earlier flat `genes` table is dropped; the interpreter reads these tables.
@@ -14,23 +19,19 @@ The earlier flat `genes` table is dropped; the interpreter reads these tables.
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-try:
-    from dotenv import load_dotenv
-except ImportError:  # pragma: no cover
-    load_dotenv = None
-
 import psycopg
 from psycopg.types.json import Json
 
 from clinvar_ingest.schema import CLINVAR_STAGING_SQL
 from cpic_ingest.schema import CPIC_STAGING_SQL
+from kb_version.schema import KB_VERSION_SQL
+from review_queue.schema import PENDING_CHANGES_SQL
 from interpreter import BASE_PATH, _strip_md, extract_gene_name
 
 KB_PATH = ROOT / BASE_PATH
@@ -100,7 +101,7 @@ CREATE INDEX kb_genes_name_idx ON kb_genes (gene_name);
 CREATE INDEX kb_genotypes_gt_idx ON kb_genotypes (genotype);
 CREATE INDEX kb_genotypes_section_idx ON kb_genotypes (section_id, table_ord, row_ord);
 CREATE INDEX kb_pgx_section_idx ON kb_pgx (section_id, table_ord, row_ord);
-""" + CLINVAR_STAGING_SQL + CPIC_STAGING_SQL
+""" + CLINVAR_STAGING_SQL + CPIC_STAGING_SQL + PENDING_CHANGES_SQL + KB_VERSION_SQL
 
 
 def _cell(row: dict, keys: list[str]) -> str:
@@ -267,37 +268,22 @@ def _password_is_placeholder(url: str) -> bool:
 
 
 def _read_database_url() -> str:
-    """Load DATABASE_URL from the project-root .env (KEY=VALUE or a bare postgres URL)."""
-    env_path = ROOT / ".env"
-    if load_dotenv:
-        load_dotenv(env_path, override=True)
-    url = (os.getenv("DATABASE_URL") or "").strip().strip('"').strip("'")
-    if url:
-        return url
-    if not env_path.is_file():
-        return ""
-    text = env_path.read_text(encoding="utf-8-sig")
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.lower().startswith("database_url="):
-            return line.split("=", 1)[1].strip().strip('"').strip("'")
-        if line.startswith(("postgresql://", "postgres://")):
-            return line
-    return ""
+    """Knowledge database URL. Does not load the rest of ``.env`` into the process."""
+    from dbconfig import knowledge_database_url
+
+    return knowledge_database_url()
 
 
 def main() -> None:
     env_path = ROOT / ".env"
     url = _read_database_url()
     print(f"Env file: {env_path} ({'found' if env_path.is_file() else 'missing'})")
-    print(f"DATABASE_URL: {_mask_database_url(url) if url else '<empty>'}")
+    print(f"Knowledge database: {_mask_database_url(url) if url else '<empty>'}")
     if _password_is_placeholder(url):
         raise SystemExit(
-            "DATABASE_URL is missing or still uses the YOUR_PASSWORD placeholder.\n"
+            "KNOWLEDGE_DATABASE_URL is missing or still uses the YOUR_PASSWORD placeholder.\n"
             f"Expected a line in {env_path}:\n"
-            "  DATABASE_URL=postgresql://postgres:<password>@localhost:5432/postgres"
+            "  KNOWLEDGE_DATABASE_URL=postgresql://postgres:<password>@localhost:5432/genomiq_knowledge"
         )
     if not KB_PATH.is_file():
         raise SystemExit(f"Knowledge base not found: {KB_PATH}")

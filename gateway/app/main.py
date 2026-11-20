@@ -22,6 +22,20 @@ from app.workers.task_worker import SHUTDOWN_GRACE_SECONDS, run_worker
 logger = get_logger("app.main")
 
 
+def _review_router():
+    """Review routes use the knowledge-base Postgres, not the task database."""
+    import sys
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "src"
+    if str(src) not in sys.path:
+        sys.path.insert(0, str(src))
+    from kb_version.api import router as knowledge_base_router
+    from review_queue.api import router as review_router
+
+    return review_router, knowledge_base_router
+
+
 def _log_worker_exit(task: asyncio.Task[None]) -> None:
     if task.cancelled():
         return
@@ -89,6 +103,9 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(router)
+    review_router, knowledge_base_router = _review_router()
+    app.include_router(review_router)
+    app.include_router(knowledge_base_router)
     FastAPIInstrumentor.instrument_app(app)
     return app
 
