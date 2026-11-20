@@ -190,10 +190,17 @@ def delete_stale_recommendations(conn, drugname: str, guidelinenames: set[str], 
             WHERE drugname = %s
               AND guidelinename = ANY(%s)
               AND NOT (recommendationid = ANY(%s))
+            RETURNING recommendationid, lookupkey, drugname, guidelinename,
+                      guidelineurl, raw_payload
             """,
             (drugname, list(guidelinenames), list(keep_ids)),
         )
-        return cur.rowcount
+        removed = cur.fetchall()
+    if removed:
+        from review_queue.hooks import record_cpic_recommendation_deletes
+
+        record_cpic_recommendation_deletes(conn, removed)
+    return len(removed)
 
 
 def mark_drug_synced(conn, drugname: str, retrieved_at: datetime) -> None:

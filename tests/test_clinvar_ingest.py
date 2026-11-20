@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from clinvar_ingest.download import VARIANT_SUMMARY_URL, download_variant_summary
@@ -27,7 +28,9 @@ from clinvar_ingest.parser import (
 )
 from clinvar_ingest.pipeline import ingest_clinvar
 from clinvar_ingest.upsert import UPSERT_SQL, ensure_clinvar_schema, upsert_records
-from migrate_to_pg import SCHEMA_SQL, _password_is_placeholder, _read_database_url
+from migrate_to_pg import SCHEMA_SQL
+from tests.postgres_isolation import test_database_url
+from tests.schema_fixture import initialize_test_database
 
 FIXTURE = ROOT / "tests" / "fixtures" / "clinvar_variant_summary_sample.tsv"
 FIXTURE_IDS = [880000000201, 880000000202, 880000000203, 880000000204, 880000000205]
@@ -467,18 +470,10 @@ class StagingDatabaseTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        url = _read_database_url()
-        if _password_is_placeholder(url):
-            raise unittest.SkipTest("DATABASE_URL is not configured")
-        import psycopg
-
-        try:
-            cls.conn = psycopg.connect(url)
-        except Exception as exc:
-            raise unittest.SkipTest(f"PostgreSQL unavailable ({exc.__class__.__name__})") from exc
+        cls.url = test_database_url()
+        cls.conn = initialize_test_database()
         ensure_clinvar_schema(cls.conn)
         cls.conn.commit()
-        cls.url = url
 
     @classmethod
     def tearDownClass(cls):
@@ -500,6 +495,15 @@ class StagingDatabaseTest(unittest.TestCase):
 
     def _delete(self, ids: list[int]) -> None:
         with self.conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.pending_changes')")
+            if cur.fetchone()[0] is not None:
+                cur.execute(
+                    """
+                    DELETE FROM pending_changes
+                    WHERE source = 'clinvar' AND source_record_id = ANY(%s)
+                    """,
+                    ([str(item) for item in ids],),
+                )
             cur.execute(
                 "DELETE FROM clinvar_staging WHERE clinvar_variation_id = ANY(%s)",
                 (ids,),

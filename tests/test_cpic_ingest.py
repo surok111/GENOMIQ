@@ -12,6 +12,7 @@ from unittest.mock import patch
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from cpic_ingest.client import CpicClient, retry_policy
@@ -27,7 +28,9 @@ from cpic_ingest.store import (
     upsert_guideline,
     upsert_recommendation,
 )
-from migrate_to_pg import SCHEMA_SQL, _password_is_placeholder, _read_database_url
+from migrate_to_pg import SCHEMA_SQL
+from tests.postgres_isolation import test_database_url
+from tests.schema_fixture import initialize_test_database
 
 GUIDELINE_ID = 880000301
 RECOMMENDATION_IDS = [880000401, 880000402]
@@ -250,18 +253,10 @@ class CpicDatabaseTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        url = _read_database_url()
-        if _password_is_placeholder(url):
-            raise unittest.SkipTest("DATABASE_URL is not configured")
-        import psycopg
-
-        try:
-            cls.conn = psycopg.connect(url)
-        except Exception as exc:
-            raise unittest.SkipTest(f"PostgreSQL unavailable ({exc.__class__.__name__})") from exc
+        cls.url = test_database_url()
+        cls.conn = initialize_test_database()
         ensure_cpic_schema(cls.conn)
         cls.conn.commit()
-        cls.url = url
 
     @classmethod
     def tearDownClass(cls):
@@ -282,7 +277,19 @@ class CpicDatabaseTest(unittest.TestCase):
             return int(cur.fetchone()[0])
 
     def _delete_test_rows(self) -> None:
+        source_ids = [f"guideline:{GUIDELINE_ID}"] + [
+            f"recommendation:{item}" for item in RECOMMENDATION_IDS
+        ]
         with self.conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.pending_changes')")
+            if cur.fetchone()[0] is not None:
+                cur.execute(
+                    """
+                    DELETE FROM pending_changes
+                    WHERE source = 'cpic' AND source_record_id = ANY(%s)
+                    """,
+                    (source_ids,),
+                )
             cur.execute(
                 "DELETE FROM cpic_recommendation WHERE recommendationid = ANY(%s)",
                 (RECOMMENDATION_IDS,),

@@ -8,6 +8,12 @@ from .client import CpicClient
 from .drugs import drugs_mentioned, load_drug_names, unique_drugs
 from .errors import CpicPersistError
 from .records import guideline_action, normalize_guideline, normalize_recommendation
+from review_queue.hooks import (
+    load_guideline_snapshot,
+    load_recommendation_snapshot,
+    record_cpic_guideline,
+    record_cpic_recommendation,
+)
 from .store import (
     delete_stale_recommendations,
     ensure_cpic_schema,
@@ -143,13 +149,26 @@ async def ingest_cpic(
                 if action == "unchanged":
                     counts["guidelines_unchanged"] += 1
                     continue
+                before = load_guideline_snapshot(conn, row["id"]) if action == "update" else None
                 outcome = upsert_guideline(conn, row, retrieved_at)
                 counts[f"guidelines_{outcome}"] += 1
+                if outcome in {"inserted", "updated"}:
+                    record_cpic_guideline(
+                        conn,
+                        change_type="insert" if outcome == "inserted" else "update",
+                        before=before,
+                        after=row,
+                    )
             for drug, rows in recommendations_by_drug.items():
                 keep_ids = {row["recommendationid"] for row in rows}
                 for row in rows:
+                    before = load_recommendation_snapshot(conn, row["recommendationid"])
                     outcome = upsert_recommendation(conn, row, retrieved_at)
                     counts[f"recommendations_{outcome}"] += 1
+                    if outcome == "inserted":
+                        record_cpic_recommendation(conn, change_type="insert", before=None, after=row)
+                    elif outcome == "updated":
+                        record_cpic_recommendation(conn, change_type="update", before=before, after=row)
                 counts["recommendations_removed"] += delete_stale_recommendations(
                     conn,
                     drug,

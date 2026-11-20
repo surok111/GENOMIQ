@@ -66,6 +66,38 @@ def ensure_clinvar_schema(conn) -> None:
         raise ClinVarPersistError("Could not create clinvar_staging") from exc
 
 
+def _queue_clinvar_changes(conn, prepared, existing, existing_snapshot, hashes, written) -> None:
+    """Register inserted and updated rows. Unchanged hashes are not queued."""
+    from review_queue.hooks import record_clinvar_change
+
+    for params in prepared:
+        variation_id = int(params[0])
+        digest = hashes[variation_id]
+        if variation_id not in written:
+            continue
+        change_type = "insert" if variation_id not in existing else "update"
+        before = None if change_type == "insert" else existing_snapshot.get(variation_id)
+        payload = params[6]
+        after = {
+            "clinvar_variation_id": variation_id,
+            "rcv_accession": params[1],
+            "gene_symbol": params[2],
+            "gene_id": params[3],
+            "clinical_significance": params[4],
+            "content_sha256": digest,
+            "raw_payload": payload.obj if hasattr(payload, "obj") else payload,
+            "source_retrieved_at": params[7],
+        }
+        record_clinvar_change(
+            conn,
+            variation_id=variation_id,
+            change_type=change_type,
+            before=before,
+            after=after,
+            content_sha256=digest,
+        )
+
+
 def _optional_int(value: Any) -> int | None:
     text = str(value or "").strip()
     if not text or not text.lstrip("-").isdigit():
@@ -138,16 +170,30 @@ def upsert_records(conn, records: list[dict], retrieved_at: datetime) -> UpsertS
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT clinvar_variation_id, content_sha256
+                SELECT clinvar_variation_id, content_sha256, rcv_accession,
+                       gene_symbol, gene_id, clinical_significance, raw_payload,
+                       source_retrieved_at
                 FROM clinvar_staging
                 WHERE clinvar_variation_id = ANY(%s)
                 """,
                 (ids,),
             )
-            existing = {
-                int(row[0]): (str(row[1]).strip() if row[1] is not None else "")
-                for row in cur.fetchall()
-            }
+            existing = {}
+            existing_snapshot: dict[int, dict] = {}
+            for row in cur.fetchall():
+                variation_id = int(row[0])
+                digest = str(row[1]).strip() if row[1] is not None else ""
+                existing[variation_id] = digest
+                existing_snapshot[variation_id] = {
+                    "clinvar_variation_id": variation_id,
+                    "content_sha256": digest,
+                    "rcv_accession": row[2],
+                    "gene_symbol": row[3],
+                    "gene_id": row[4],
+                    "clinical_significance": row[5],
+                    "raw_payload": row[6],
+                    "source_retrieved_at": row[7],
+                }
             written: set[int] = set()
             for params in prepared:
                 cur.execute(UPSERT_SQL, params)
@@ -174,6 +220,7 @@ def upsert_records(conn, records: list[dict], retrieved_at: datetime) -> UpsertS
                             f"UPSERT rewrote unchanged variation {variation_id}"
                         )
                     stats.unchanged += 1
+        _queue_clinvar_changes(conn, prepared, existing, existing_snapshot, hashes, written)
     except ClinVarPersistError:
         conn.rollback()
         raise
