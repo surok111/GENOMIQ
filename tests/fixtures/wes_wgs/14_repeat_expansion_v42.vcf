@@ -1,0 +1,7 @@
+##fileformat=VCFv4.2
+##reference=GRCh38
+##contig=<ID=chr1,length=248956422,assembly=GRCh38>
+##ALT=<ID=STR,Description="Short tandem repeat">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	SAMPLE1
+chr1	150000	.	GCA	<STR12>	50	PASS	SVTYPE=STR	GT	0/1
