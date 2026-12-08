@@ -38,12 +38,14 @@ DIRECT_ID = 880000000301
 PANEL = {"CYP2C19", "MTHFR"}
 
 
+# Сжимает TSV-фикстуру ClinVar в gzip и возвращает путь к архиву.
 def _gzip_fixture(dest: Path) -> Path:
     with FIXTURE.open("rb") as source, gzip.open(dest, "wb") as handle:
         handle.write(source.read())
     return dest
 
 
+# Собирает запись со всеми полями хеша. overrides подменяет отдельные значения.
 def _record(**overrides) -> dict:
     base = {field: f"v-{field}" for field in HASH_FIELDS}
     base.update(overrides)
@@ -107,6 +109,7 @@ class FilterTest(unittest.TestCase):
         self.assertFalse(is_retained(benign, PANEL))
         self.assertFalse(is_retained(other, PANEL))
 
+    # Читает gzip фикстуры чанками и оставляет только патогенные строки панели.
     def test_gzip_chunks_keep_only_panel_pathogenic_rows(self):
         import tempfile
 
@@ -124,6 +127,7 @@ class FilterTest(unittest.TestCase):
             self.assertEqual(rows[1]["RS# (dbSNP)"], "100")
             self.assertIn("PhenotypeList", rows[0])
 
+    # Читает ту же фикстуру как обычный TSV и ждёт тот же набор строк.
     def test_plain_tsv_chunks_keep_only_panel_pathogenic_rows(self):
         with patch("clinvar_ingest.parser.pd.read_csv", wraps=__import__("pandas").read_csv) as mocked:
             rows = list(iter_retained_records(FIXTURE, PANEL, chunksize=1))
@@ -136,6 +140,7 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(rows[1]["RS# (dbSNP)"], "100")
         self.assertIn("PhenotypeList", rows[0])
 
+    # Сверяет векторный фильтр фикстуры с построчным предикатом на тех же чанках.
     def test_vectorized_filter_matches_row_predicate(self):
         all_rows = [
             row
@@ -150,6 +155,7 @@ class FilterTest(unittest.TestCase):
             ["880000000201", "880000000201", "880000000201", "880000000204"],
         )
 
+    # Прогоняет фикстуру крупным чанком и проверяет, что отброшенные строки не материализуются.
     def test_rejected_rows_are_not_materialized(self):
         import pandas as pd
 
@@ -592,6 +598,7 @@ class StagingDatabaseTest(unittest.TestCase):
         self.assertEqual(stored[4].strip(), canonical_hash(revised))
         self.assertEqual(stored[6], changed_at)
 
+    # Прогоняет gzip фикстуры через загрузку: предпочитает GRCh38 и отбрасывает лишние строки.
     def test_ingest_fixture_prefers_grch38_and_filters(self):
         import tempfile
 

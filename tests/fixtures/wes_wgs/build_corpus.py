@@ -1,8 +1,8 @@
-"""Write the synthetic TIM-52 VCF corpus and its checksum manifest.
+"""Записывает синтетический корпус VCF TIM-52 и манифест контрольных сумм.
 
-Every file is invented. Nothing here is a patient genome, a public research
-genome, or a laboratory delivery. Re-running this script rewrites the same
-bytes, so the SHA-256 values stay stable.
+Каждый файл выдуман: это не геном пациента, не публичный исследовательский
+геном и не лабораторная выдача. Повторный запуск переписывает те же байты,
+поэтому SHA-256 не меняется.
 """
 
 from __future__ import annotations
@@ -16,6 +16,11 @@ STREAMING_RECORDS = 2000
 
 
 def _vcf(version: str, meta: list[str], samples: list[str], rows: list[str]) -> str:
+    """Собрать текст VCF: строка fileformat, мета-строки, заголовок колонок и записи.
+
+    Колонки FORMAT и образцов добавляются только если список samples не пустой.
+    В конец всегда ставится перевод строки, чтобы файл заканчивался пустой строкой.
+    """
     header = [f"##fileformat=VCFv{version}", *meta]
     columns = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
     if samples:
@@ -37,6 +42,11 @@ def _row(
     fmt: str | None = "GT",
     sample: str | None = "0/1",
 ) -> str:
+    """Собрать одну запись VCF из восьми обязательных полей, через таб.
+
+    FORMAT и вызов образца дописываются, только если fmt задан. sample=None
+    оставляет поле образца пустым, а не подставляет генотип.
+    """
     fields = [chrom, str(pos), rsid, ref, alt, qual, filt, info]
     if fmt is not None:
         fields.append(fmt)
@@ -417,6 +427,11 @@ CASES: list[dict] = [
 
 
 def _streaming_case() -> dict:
+    """Собрать большой положительный кейс: STREAMING_RECORDS однотипных SNV на chr1.
+
+    Позиции идут подряд от 1_000_000. Файл нужен, чтобы парсер читал поток,
+    а не держал весь VCF в памяти. Байты стабильны между запусками.
+    """
     meta = [
         "##reference=GRCh38",
         "##contig=<ID=chr1,length=248956422,assembly=GRCh38>",
@@ -441,6 +456,11 @@ def _streaming_case() -> dict:
 
 
 def main() -> None:
+    """Записать все кейсы на диск и пересобрать MANIFEST.json.
+
+    Для каждого файла считает SHA-256 и размер, затем сохраняет роль, версию
+    VCF, сборку и ожидаемое поведение парсера. Повторный запуск даёт те же байты.
+    """
     cases = [*CASES, _streaming_case()]
     manifest_files = []
     for case in cases:

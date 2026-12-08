@@ -1,4 +1,4 @@
-"""Prove disposable-database setup never opens the primary database."""
+"""Проверяет, что одноразовая тестовая база не открывает основную."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from tests.schema_fixture import (
 
 
 class SchemaFixtureSourceTest(unittest.TestCase):
+    # Читает исходник фикстуры и проверяет, что соединение только тестовое и JSON базы не загружается.
     def test_helper_source_uses_the_test_database_and_does_not_load_json(self):
         text = (ROOT / "tests" / "schema_fixture.py").read_text(encoding="utf-8")
         self.assertIn("from tests.postgres_isolation import connect_test_database", text)
@@ -34,6 +35,7 @@ class SchemaFixtureSourceTest(unittest.TestCase):
         self.assertNotIn("migrate(", text)
         self.assertNotIn("load_dotenv", text)
 
+    # Без TEST_DATABASE_URL фикстура падает до connect и не подставляет DATABASE_URL.
     def test_missing_test_url_fails_before_connect(self):
         with patch.object(isolation, "_env_file_value", return_value=""):
             with patch.dict(
@@ -49,6 +51,7 @@ class SchemaFixtureSourceTest(unittest.TestCase):
         self.assertIn("TEST_DATABASE_URL", str(caught.exception))
         self.assertIn("do not read DATABASE_URL", str(caught.exception))
 
+    # Если тестовый URL совпадает с основной базой, отказ происходит до открытия соединения.
     def test_production_identity_fails_before_connect(self):
         production = "postgresql://postgres:secret@localhost:5432/postgres"
         with patch.object(isolation, "_env_file_value", return_value=""):
@@ -64,12 +67,14 @@ class SchemaFixtureSourceTest(unittest.TestCase):
 
 
 class SchemaFixtureDatabaseTest(unittest.TestCase):
+    # Пустая тестовая база получает схему и связанные строки фикстуры, не основную базу.
     def test_empty_database_receives_schema_and_fixture_rows(self):
         sentinel = "postgresql://probe@127.0.0.1:59999/primary_sentinel"
         import psycopg
 
         real_connect = psycopg.connect
 
+        # Пропускает тестовый connect и запрещает URL основной базы.
         def refuse_primary(url, *args, **kwargs):
             if isolation.database_identity(str(url)) == isolation.database_identity(sentinel):
                 raise AssertionError("primary database url was used")

@@ -54,11 +54,13 @@ UNSEALABLE = {
 }
 
 
+# Подменяет имя базы в URL, хост и порт оставляет прежними.
 def _replace_database(url: str, database: str) -> str:
     parsed = urlparse(url)
     return urlunparse(parsed._replace(path="/" + database))
 
 
+# Удаляет и заново создаёт одноразовую базу. Порт 5432 и база postgres запрещены.
 def _recreate_database(admin_url: str, name: str) -> None:
     import psycopg
 
@@ -87,12 +89,14 @@ def _recreate_database(admin_url: str, name: str) -> None:
         admin.close()
 
 
+# Записывает текст во временный каталог байтами UTF-8 и возвращает путь.
 def _write(directory: Path, name: str, text: str) -> Path:
     path = directory / name
     path.write_bytes(text.encode("utf-8"))
     return path
 
 
+# Собирает однообразцовый VCF 4.2 на GRCh38 с колонками GT и DP.
 def _sample(body: str) -> str:
     return (
         "##fileformat=VCFv4.2\n"
@@ -104,6 +108,7 @@ def _sample(body: str) -> str:
     )
 
 
+# Собирает VCF без образца: только восемь обязательных колонок.
 def _sites(body: str) -> str:
     return (
         "##fileformat=VCFv4.2\n"
@@ -113,6 +118,7 @@ def _sites(body: str) -> str:
     )
 
 
+# Читает сохранённые строки извлечения вместе с аллелями, по номеру строки.
 def _identity_rows(conn, source_extraction_id: str) -> list[tuple]:
     return conn.execute(
         """
@@ -131,6 +137,7 @@ def _identity_rows(conn, source_extraction_id: str) -> list[tuple]:
     ).fetchall()
 
 
+# Считает строки в таблицах, которые этот шаг парсера заполнять не должен.
 def _later_rows(conn) -> tuple[int, int, int, int]:
     counts = []
     for table in (
@@ -728,6 +735,7 @@ class ParserWorkflowTest(unittest.TestCase):
                 pointers = get_analysis_pointers(conn, analysis_id)
                 self.assertEqual(pointers.selected_source_extraction_id, extraction_id)
 
+    # На фикстурах 01, 19 и 21 проверяет, что классы germline не переписывают причину отказа.
     def test_germline_classes_stay_distinct_and_do_not_relabel_rejection(self):
         import psycopg
 
@@ -872,6 +880,7 @@ class ParserWorkflowTest(unittest.TestCase):
                     self.assertEqual(_later_rows(conn), (0, 0, 0, 0))
                     self.assertEqual(extraction_id, result.source_extraction_id)
 
+    # Фикстура 19 и смешанный файл: битая строка сохраняется, исход файла не затирается.
     def test_rec_columns_retention_and_structural_outcome_precedence(self):
         import psycopg
 
@@ -997,6 +1006,7 @@ class ParserWorkflowTest(unittest.TestCase):
                 self.assertEqual(result.allele_count, 0)
                 self.assertIsNone(get_analysis_pointers(conn, analysis_id).file_outcome)
 
+    # Фикстура 11: символический SV сохраняется, нормализация для него не запускается.
     def test_unsupported_alleles_are_preserved_without_normalization(self):
         import psycopg
 
@@ -1035,6 +1045,7 @@ class ParserWorkflowTest(unittest.TestCase):
                     get_analysis_pointers(conn, analysis_id).current_evaluation_id
                 )
 
+    # Прогоняет каждый файл корпуса и сверяет структурный исход с тем, что записал парсер.
     def test_every_v19_fixture_keeps_its_structural_outcome(self):
         import psycopg
 
@@ -1109,12 +1120,14 @@ class ParserWorkflowTest(unittest.TestCase):
                 len(files) - len(UNSEALABLE),
             )
 
+    # Публикует извлечение файла, создаёт анализ и выбирает это извлечение.
     def _prepare(self, conn, path: Path, germline: str = "true") -> tuple[str, str]:
         extraction = publish_extraction(conn, path)
         analysis_id = self._analysis(conn, extraction.source_artifact_id, germline)
         select_sealed_extraction(conn, analysis_id, extraction.source_extraction_id)
         return analysis_id, extraction.source_extraction_id
 
+    # Создаёт субъекта, анализ и связь анализа с артефактом источника.
     def _analysis(self, conn, source_artifact_id: str, germline: str) -> str:
         subject_id = str(uuid.uuid4())
         analysis_id = str(uuid.uuid4())

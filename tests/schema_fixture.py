@@ -1,8 +1,8 @@
-"""Schema and minimal clinical rows for disposable PostgreSQL tests.
+"""Схема и минимальные клинические строки для одноразовой тестовой PostgreSQL.
 
-``initialize_test_database`` executes ``SCHEMA_SQL`` and inserts one linked
-group, gene, section, and pharmacogenomic row. It opens the database only
-through ``connect_test_database``. It does not load the knowledge-base JSON.
+``initialize_test_database`` выполняет SQL схемы и вставляет одну связку:
+группа, ген, секция, фармакогенетическая строка. База открывается только
+через ``connect_test_database``. JSON базы знаний не читается.
 """
 
 from __future__ import annotations
@@ -21,7 +21,11 @@ FIXTURE_DRUG = "tim49-fixture-drug"
 
 
 def apply_test_schema(conn) -> None:
-    """Create the canonical schema. Clinical tables are replaced on this connection."""
+    """Создать каноническую схему на этом соединении.
+
+    Берёт готовый SQL схемы и выполняет его целиком. Клинические таблицы
+    на соединении заменяются этим определением.
+    """
     from migrate_to_pg import SCHEMA_SQL
 
     with conn.cursor() as cur:
@@ -29,7 +33,11 @@ def apply_test_schema(conn) -> None:
 
 
 def seed_test_kb(conn) -> None:
-    """Insert the deterministic clinical rows the integration tests read."""
+    """Вставить фиксированные строки, которые читают интеграционные тесты.
+
+    Четыре INSERT с заранее заданными id: группа, ген внутри неё, секция
+    гена и одна строка kb_pgx. JSON-поля передаются через Json.
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -67,7 +75,11 @@ def seed_test_kb(conn) -> None:
 
 
 def initialize_test_database():
-    """Apply ``SCHEMA_SQL`` and the minimal fixture. Return the open connection."""
+    """Открыть тестовую БД, накатить схему, засеять фикстуру и вернуть соединение.
+
+    Сначала схема, затем строки. Успех фиксируется commit. При ошибке
+    транзакция откатывается, соединение закрывается, исключение уходит наружу.
+    """
     conn = connect_test_database()
     try:
         apply_test_schema(conn)

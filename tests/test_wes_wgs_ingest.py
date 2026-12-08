@@ -27,12 +27,13 @@ from wes_wgs_ingest.reference import (
 FIXTURES = ROOT / "tests" / "fixtures" / "wes_wgs"
 
 
+# Достаёт коды находок из результата разбора.
 def _codes(result) -> list[str]:
     return result.codes()
 
 
+# Проверяет, что структурный разбор ещё не готов к анализу: нормализация не запускалась.
 def _assert_not_ready(test: unittest.TestCase, result, structural: str) -> None:
-    """A structural parse is not an accepted or analysis-ready import."""
     test.assertEqual(result.structural_outcome, structural)
     test.assertFalse(result.analysis_ready)
     test.assertEqual(result.normalization_status, "not_run")
@@ -52,6 +53,7 @@ def _assert_not_ready(test: unittest.TestCase, result, structural: str) -> None:
     test.assertNotIn("VCF_REFERENCE_NOT_CONFIGURED", _codes(result))
 
 
+# Пишет временный VCF и возвращает путь. Файл сам не удаляется.
 def _write(text: str) -> Path:
     handle = tempfile.NamedTemporaryFile("w", suffix=".vcf", delete=False, encoding="utf-8", newline="")
     handle.write(text)
@@ -59,6 +61,7 @@ def _write(text: str) -> Path:
     return Path(handle.name)
 
 
+# Собирает минимальный однообразцовый VCF нужной версии вокруг переданных строк.
 def _sample(body: str, *, version: str = "4.2", meta: str = "##reference=GRCh38\n") -> str:
     return (
         f"##fileformat=VCFv{version}\n"
@@ -70,6 +73,7 @@ def _sample(body: str, *, version: str = "4.2", meta: str = "##reference=GRCh38\
 
 
 class CorpusTests(unittest.TestCase):
+    # Прогоняет принятые файлы корпуса и сверяет структурный исход, сборку и версию VCF.
     def test_accepted_structural_fixtures(self) -> None:
         expected = {
             "01_grch38_snv_v42.vcf": ("ACCEPTED", "GRCh38", "4.2"),
@@ -90,6 +94,7 @@ class CorpusTests(unittest.TestCase):
                 self.assertEqual(result.declared_build, build)
                 self.assertEqual(result.vcf_version, version)
 
+    # Фикстура 01: гетерозиготный SNV остаётся 0/1, аллель G помечен как пригодный snv.
     def test_single_sample_snv_keeps_gt(self) -> None:
         result = inspect_vcf(FIXTURES / "01_grch38_snv_v42.vcf", germline="true")
         record = result.records[0]
@@ -100,6 +105,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(record.genotype_text, "0/1")
         self.assertEqual(record.genotype_state, "PRESENT")
 
+    # Фикстура 02: делеция AT>A на GRCh37 не переносится на другую сборку.
     def test_grch37_small_deletion_is_not_lifted(self) -> None:
         result = inspect_vcf(FIXTURES / "02_grch37_indel_v43.vcf", germline="true")
         allele = result.records[0].alleles[0]
@@ -108,6 +114,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(result.declared_build, "GRCh37")
         self.assertNotIn("VCF_LIFTOVER_FORBIDDEN", _codes(result))
 
+    # Фикстура 03: пустые QUAL, FILTER и INFO остаются точкой, генотип 1/1 сохраняется.
     def test_missing_qual_filter_info_stay_dot(self) -> None:
         record = inspect_vcf(FIXTURES / "03_missing_qual_filter_info_v44.vcf").records[0]
         self.assertEqual(record.qual_text, ".")
@@ -115,6 +122,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(record.info_text, ".")
         self.assertEqual(record.genotype_text, "1/1")
 
+    # Фикстура 04: файл без образца не получает выдуманный GT и остаётся sites-only.
     def test_sites_only_is_not_assessed(self) -> None:
         result = inspect_vcf(FIXTURES / "04_missing_gt_v45.vcf", germline="true")
         _assert_not_ready(self, result, "ACCEPTED_WITH_WARNINGS")
@@ -129,6 +137,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(record.alleles[0].token, "A")
         self.assertEqual(record.alleles[0].state, "USABLE")
 
+    # Фикстура 06: ALT G и T остаются двумя аллелями, исходная строка не схлопывается.
     def test_multiallelic_alleles_are_independent(self) -> None:
         result = inspect_vcf(FIXTURES / "06_multiallelic_v42.vcf")
         alleles = result.records[0].alleles
@@ -140,6 +149,7 @@ class CorpusTests(unittest.TestCase):
         self.assertNotIn("REC_ALLELE_DECOMPOSED", _codes(result))
         self.assertEqual(result.records[0].genotype_text, "1/2")
 
+    # Фикстуры 07 и 08: фазированный 0|1 и нефазированный 0/1 не подменяются друг другом.
     def test_phase_is_preserved(self) -> None:
         phased = inspect_vcf(FIXTURES / "07_phased_v42.vcf").records[0]
         unphased = inspect_vcf(FIXTURES / "08_unphased_v42.vcf").records[0]
@@ -147,12 +157,14 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(unphased.genotype_text, "0/1")
         self.assertNotIn("PS", phased.format_text or "")
 
+    # Фикстура 09: аллели GAC>G сохраняются как в файле и не выравниваются заново.
     def test_padded_indel_is_not_rewritten(self) -> None:
         record = inspect_vcf(FIXTURES / "09_unnormalized_indel_v42.vcf").records[0]
         self.assertEqual(record.ref_text, "GAC")
         self.assertEqual(record.alleles[0].token, "G")
         self.assertEqual(record.alleles[0].primary_class, "small_indel")
 
+    # Фикстура 10: две одинаковые строки остаются в разборе и помечаются как один источник.
     def test_identical_lines_stay_accepted(self) -> None:
         result = inspect_vcf(FIXTURES / "10_duplicate_records_v42.vcf")
         _assert_not_ready(self, result, "ACCEPTED")
@@ -161,6 +173,7 @@ class CorpusTests(unittest.TestCase):
         self.assertNotIn("REC_DUPLICATE", _codes(result))
         self.assertEqual(len(result.records), 2)
 
+    # Фикстуры 11, 12, 14 и 15: SV, CNV, повтор и MNV сохраняются и не сводятся к SNV.
     def test_unsupported_alleles_are_preserved(self) -> None:
         symbolic = inspect_vcf(FIXTURES / "11_symbolic_sv_v42.vcf")
         _assert_not_ready(self, symbolic, "ACCEPTED_WITH_WARNINGS")
@@ -189,6 +202,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(complex_allele.records[0].alleles[0].primary_class, "complex")
         self.assertEqual(len(complex_allele.records[0].alleles), 1)
 
+    # Фикстура 13: chrM разбирается как SNV и не переносится на ядерный контиг.
     def test_chr_m_is_not_inferred_as_mitochondrial(self) -> None:
         result = inspect_vcf(FIXTURES / "13_mtdna_v42.vcf", germline="true")
         self.assertNotIn("REC_CONTIG_MITO", _codes(result))
@@ -196,6 +210,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(result.records[0].alleles[0].state, "USABLE")
         self.assertEqual(result.records[0].chrom, "chrM")
 
+    # Отрицательные файлы корпуса отклоняются своим кодом и не помечаются как не-герминальные.
     def test_rejected_fixtures(self) -> None:
         cases = {
             "16_gvcf_non_ref_v42.vcf": "VCF_GVCF_UNSUPPORTED",
@@ -211,6 +226,7 @@ class CorpusTests(unittest.TestCase):
                 self.assertIn(code, _codes(result))
                 self.assertNotIn("VCF_NOT_GERMLINE", _codes(result))
 
+    # Фикстура 18: нет сборки — файл блокируется, запись и аллель при этом сохраняются.
     def test_missing_build_blocks_without_rejecting(self) -> None:
         result = inspect_vcf(FIXTURES / "18_missing_build_v42.vcf", germline="true")
         _assert_not_ready(self, result, "BLOCKED")
@@ -219,11 +235,13 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(result.records[0].alleles[0].state, "USABLE")
         self.assertEqual(result.records[0].ref_text, "A")
 
+    # Фикстура 17: два образца, парсер не выбирает ни один и не сохраняет записи.
     def test_multisample_selects_no_sample_and_stores_no_records(self) -> None:
         result = inspect_vcf(FIXTURES / "17_multisample_v42.vcf")
         self.assertEqual(result.parsed_records, 0)
         self.assertEqual(result.records, ())
 
+    # Фикстура 19: оборванная строка остаётся неразобранной, REF и ALT не дописываются.
     def test_malformed_line_invents_no_allele(self) -> None:
         result = inspect_vcf(FIXTURES / "19_malformed_columns.vcf")
         self.assertEqual(result.parsed_records, 0)
@@ -296,6 +314,7 @@ class EdgeTests(unittest.TestCase):
         alleles = inspect_vcf(path).records[0].alleles
         self.assertEqual([(item.alt_index, item.token) for item in alleles], [(1, "A"), (2, "G")])
 
+    # На фикстурах 01 и 18 проверяет, что отсутствие или ложность germline блокирует или отклоняет файл.
     def test_germline_gates(self) -> None:
         path = FIXTURES / "01_grch38_snv_v42.vcf"
         absent = inspect_vcf(path, germline="absent")
@@ -522,6 +541,7 @@ class GrammarTests(unittest.TestCase):
 
 
 class StreamingTests(unittest.TestCase):
+    # Фикстура 90: 2000 записей читаются потоком, файл целиком в память не запрашивается.
     def test_reader_never_asks_for_the_whole_file(self) -> None:
         package = ROOT / "src" / "wes_wgs_ingest"
         for path in package.glob("*.py"):
@@ -571,6 +591,7 @@ class UrlGuardTests(unittest.TestCase):
 
 
 class PersistTests(unittest.TestCase):
+    # Записывает мультиаллельную фикстуру в одноразовую базу и проверяет повторный прогон.
     def test_round_trip_on_disposable_database(self) -> None:
         try:
             from tests.postgres_isolation import TestDatabaseNotConfigured, test_database_url
