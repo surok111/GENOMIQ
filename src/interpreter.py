@@ -12,11 +12,28 @@ import re
 from pathlib import Path
 from typing import Optional
 
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover
+    load_dotenv = None
+
 
 BASE_PATH = "data/parsed_knowledge_base_clean.json"
 SAMPLES_DIR = "samples"
 OUT_JSON = "reports/patient_report.json"
 OUT_MD = "reports/patient_report.md"
+
+_DOTENV_LOADED = False
+
+
+def _ensure_dotenv() -> None:
+    global _DOTENV_LOADED
+    if _DOTENV_LOADED or load_dotenv is None:
+        return
+    # Repo root .env (src/interpreter.py → parents[1])
+    root = Path(__file__).resolve().parents[1]
+    load_dotenv(root / ".env")
+    _DOTENV_LOADED = True
 
 
 NORMAL_PHRASES = [
@@ -102,13 +119,123 @@ KNOWN_VARIANTS = {
     'rs1801394': ('A', 'G'),
     'p187s': ('C', 'T'),  # NQO1
     'mthfd1_r653q': ('G', 'A'),  # MTHFD1 (rs2236225)
+    # DPYD star allele → HGVS (not a ref/alt nucleotide pair).
+    '*2a': 'c.1905+1G>A',
+    '*13': 'c.1679T>G',
+    '*9a': 'c.85T>C',
 }
 
 # ============================================================
 #  Загрузка базы знаний
 # ============================================================
 
-def load_base(path: str) -> list[dict]:
+def _tables_from_rows(rows: list[dict], kind: str) -> list[dict]:
+    """Group stored table rows back into {kind, headers, rows}."""
+    buckets: dict[int, dict] = {}
+    for row in rows:
+        table = buckets.setdefault(
+            int(row["table_ord"]),
+            {"kind": kind, "headers": row.get("headers") or [], "rows": []},
+        )
+        table["rows"].append(row.get("row_data") or {})
+    return [buckets[k] for k in sorted(buckets)]
+
+
+def _base_from_pg(groups, genes, sections, genotypes, pgx_rows, recs) -> list[dict]:
+    """Rebuild the nested knowledge-base shape the matcher already uses.
+
+    Parent links use ``relation_key``, the same rule as snapshot validation.
+    Integer ids stay integers. Surrounding whitespace on a string id is ignored.
+    A string is not coerced to an integer.
+    """
+    from kb_version.identity import relation_key
+
+    def by_parent(rows: list[dict], field: str) -> dict:
+        grouped: dict = {}
+        for row in rows:
+            grouped.setdefault(relation_key(row.get(field)), []).append(row)
+        return grouped
+
+    genes_by_group = by_parent(genes, "group_id")
+    sections_by_gene = by_parent(sections, "gene_id")
+    gt_by_section = by_parent(genotypes, "section_id")
+    pgx_by_section = by_parent(pgx_rows, "section_id")
+    recs_by_section = by_parent(recs, "section_id")
+
+    base = []
+    for group in groups:
+        gene_list = []
+        for gene in genes_by_group.get(relation_key(group.get("id")), []):
+            section_list = []
+            for sec in sections_by_gene.get(relation_key(gene.get("id")), []):
+                section_list.append(
+                    {
+                        "code": sec.get("code") or "",
+                        "title": sec.get("title") or "",
+                        "tables": _tables_from_rows(gt_by_section.get(relation_key(sec.get("id")), []), "genotype"),
+                        "pharmacogenomics": _tables_from_rows(pgx_by_section.get(relation_key(sec.get("id")), []), "pgx"),
+                        "bullets": [r["body"] for r in recs_by_section.get(relation_key(sec.get("id")), [])],
+                        "text": sec.get("body_text") or "",
+                    }
+                )
+            gene_list.append(
+                {
+                    "num": gene.get("gene_num") or gene.get("ord") or 0,
+                    "header": gene.get("header") or gene.get("gene_name") or "",
+                    "intro": gene.get("intro") or "",
+                    "sections": section_list,
+                }
+            )
+        base.append(
+            {
+                "group": group.get("group_name") or "",
+                "file": group.get("source_file") or "postgresql",
+                "intro": group.get("intro") or "",
+                "genes": gene_list,
+                "interactions": group.get("interactions") or [],
+            }
+        )
+    return base
+
+
+def load_base_from_pg(database_url: str) -> list[dict]:
+    """Load the relational knowledge base and rebuild the nested matcher shape."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM kb_groups ORDER BY ord, id")
+            groups = cur.fetchall()
+            if not groups:
+                raise RuntimeError("PostgreSQL table kb_groups is empty")
+            cur.execute("SELECT * FROM kb_genes ORDER BY ord, id")
+            genes = cur.fetchall()
+            cur.execute("SELECT * FROM kb_sections ORDER BY ord, id")
+            sections = cur.fetchall()
+            cur.execute("SELECT * FROM kb_genotypes ORDER BY table_ord, row_ord, id")
+            genotypes = cur.fetchall()
+            cur.execute("SELECT * FROM kb_pgx ORDER BY table_ord, row_ord, id")
+            pgx_rows = cur.fetchall()
+            cur.execute("SELECT * FROM kb_recommendations ORDER BY ord, id")
+            recs = cur.fetchall()
+    return _base_from_pg(groups, genes, sections, genotypes, pgx_rows, recs)
+
+
+def load_base(path: str = BASE_PATH) -> list[dict]:
+    """Load the knowledge base from PostgreSQL when configured, otherwise JSON."""
+    _ensure_dotenv()
+    from dbconfig import knowledge_database_url
+
+    url = knowledge_database_url()
+    if url and "YOUR_PASSWORD" not in url:
+        try:
+            return load_base_from_pg(url)
+        except Exception as exc:  # noqa: BLE001 — fall back to JSON
+            print(
+                "PostgreSQL KB load failed "
+                f"({type(exc).__name__}); falling back to JSON"
+            )
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
@@ -164,7 +291,8 @@ def parse_patient_report(text: str) -> list[dict]:
 
     for raw_line in text.split('\n'):
         line = raw_line.strip()
-        if not line or set(line) <= set('=-'):
+        # Stop a field at blank lines and at separator lines (=..., ---...).
+        if not line or line.startswith("=") or line.startswith("-"):
             last_field = None
             continue
 
@@ -181,8 +309,9 @@ def parse_patient_report(text: str) -> list[dict]:
 
         m = RE_RESULT.match(line)
         if m:
+            # Result is the rest of this line only — do not glue following rows.
             current["result"] = m.group(1).strip()
-            last_field = "result"
+            last_field = None
             continue
 
         m = RE_COMMENT.match(line)
@@ -191,9 +320,7 @@ def parse_patient_report(text: str) -> list[dict]:
             last_field = "comment"
             continue
 
-        if last_field == "result":
-            current["result"] += " " + line
-        elif last_field == "comment":
+        if last_field == "comment":
             current["comment"] += " " + line
 
     if current:
@@ -219,9 +346,12 @@ def read_pdf(path: str) -> str:
 
 
 def parse_patient_input(text: str, path: Optional[str] = None) -> list[dict]:
-    """Dispatch: mixed VCF/lab dump vs classic Ген/Результат text."""
+    """Dispatch: HL7 v2 vs mixed VCF/lab dump vs classic Ген/Результат text."""
+    from hl7_parser import looks_like_hl7, parse_hl7_report
     from raw_parser import looks_like_raw_lab, parse_raw_lab_report
 
+    if looks_like_hl7(text, path):
+        return parse_hl7_report(text)
     if looks_like_raw_lab(text, path):
         return parse_raw_lab_report(text)
     return parse_patient_report(text)
@@ -239,17 +369,55 @@ def read_any(path: str) -> str:
 #  Извлечение генотипов пациента
 # ============================================================
 
+_POLARITY_RE = re.compile(
+    r"(?i)\b(?:positive|negative|позитивн\w*|негативн\w*)\b|\(\+\)|\(-\)"
+)
+# HLA alleles use colon fields (*07:01). Do not match CYP diplotype parts (*1/*2).
+RE_HLA_ALLELE = re.compile(r"(\*\d+(?::\d+){1,3})")
+RE_SIMPLE_LETTER_PAIR = re.compile(r"(?<![A-Za-z])([A-Za-z]{2})(?![A-Za-z])")
+
+
+def _strip_polarity(gt: str) -> str:
+    """Remove Positive/Negative/(+)/(-) markers from genotype strings.
+
+    HLA results such as '*15:02 Positive' become '*15:02'.
+    """
+    if not gt:
+        return ""
+    return _POLARITY_RE.sub(" ", gt).strip()
+
+
+def _polarity(gt: str) -> str:
+    low = (gt or "").lower()
+    if "positive" in low or "(+)" in low or "позитив" in low:
+        return "pos"
+    if "negative" in low or "(-)" in low or "негатив" in low:
+        return "neg"
+    return ""
+
+
+def _is_simple_letter_pair(gt: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z]{2}", (gt or "").strip()))
+
+
 def _normalize(gt: str) -> str:
     if not gt:
         return ""
     s = gt.strip()
-    s = re.sub(r'\s*\(.*?\)', '', s)
-    s = s.strip()
-    if s.startswith('*'):
-        return s.replace(' ', '').lower()
-    s = s.replace('/', '').replace(' ', '').replace('|', '').lower()
-    if len(s) == 2 and all(c in 'acgt' for c in s):
-        return ''.join(sorted(s))
+    s = re.sub(r"\s*\(.*?\)", "", s)
+    s = _strip_polarity(s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        return ""
+    # HLA / star alleles: keep '*' and digits/colons, drop spaces.
+    if "*" in s:
+        return s.replace(" ", "").lower()
+    # Sports / protein genotypes (RR, RX, XX, etc.): keep letter order.
+    if _is_simple_letter_pair(s) and not all(c in "ACGTacgt" for c in s):
+        return s.upper()
+    s = s.replace("/", "").replace(" ", "").replace("|", "").lower()
+    if len(s) == 2 and all(c in "acgt" for c in s):
+        return "".join(sorted(s))
     return s
 
 def _is_normal(result: str) -> bool:
@@ -284,6 +452,7 @@ RE_STAR = re.compile(
     re.IGNORECASE,
 )
 RE_APOE_ISOFORM = re.compile(r'\bE([234])/E([234])\b', re.IGNORECASE)
+# RE_HLA_ALLELE / RE_SIMPLE_LETTER_PAIR defined near _normalize.
 
 def _extract_variant_alleles(variant: str) -> tuple[str, str]:
     v = variant.replace('c.', '').replace('C.', '')
@@ -296,6 +465,30 @@ def _extract_variant_alleles(variant: str) -> tuple[str, str]:
     if len(letters) >= 2:
         return letters[0], letters[-1]
     return '', ''
+
+def _star_hgvs_diplotype(text: str) -> str:
+    """'*2A/*2A' → 'c.[1905+1G>A];[1905+1G>A]' when both alleles are mapped."""
+    alleles = re.findall(r"\*(\d+[A-Za-z]?)", text or "")
+    if len(alleles) < 2:
+        return ""
+    bodies: list[str] = []
+    for allele in alleles[:2]:
+        spec = KNOWN_VARIANTS.get(f"*{allele}".lower())
+        if not isinstance(spec, str):
+            return ""
+        body = spec[2:] if spec.lower().startswith("c.") else spec
+        if not body:
+            return ""
+        bodies.append(body)
+    return f"c.[{bodies[0]}];[{bodies[1]}]"
+
+
+def _hgvs_diplotype_in_row(candidate_norm: str, row_norm: str) -> bool:
+    """True when a phased HGVS diplotype sits inside a longer genotype cell."""
+    if "c.[" not in candidate_norm or "];[" not in candidate_norm:
+        return False
+    return candidate_norm in row_norm
+
 
 def extract_genotype_candidates(result: str) -> list[str]:
     r = result.strip()
@@ -315,6 +508,21 @@ def extract_genotype_candidates(result: str) -> list[str]:
     het = _is_het(r)
     hom = _is_hom(r)
 
+    # Keep original + polarity-stripped forms (HLA: "*15:02 Positive" → "*15:02").
+    add(r)
+    stripped = _strip_polarity(r)
+    stripped = re.sub(r"\s*\(.*?\)", "", stripped).strip()
+    if stripped and stripped != r:
+        add(stripped)
+    hgvs = _star_hgvs_diplotype(stripped or r)
+    if hgvs:
+        add(hgvs)
+
+    # Whole-result sports / letter-pair genotypes: RR, RX, XX, etc.
+    if _is_simple_letter_pair(r):
+        add(r.upper())
+        add(r)
+
     tmp = r
     for m in RE_VARIANT.finditer(r):
         tmp = tmp.replace(m.group(0), ' ', 1)
@@ -331,13 +539,24 @@ def extract_genotype_candidates(result: str) -> list[str]:
     for m in RE_STAR.finditer(r):
         add(m.group(1))
 
+    # HLA alleles with fields: *07:01, *15:01 (not CYP *1/*2 parts).
+    for m in RE_HLA_ALLELE.finditer(r):
+        add(m.group(1))
+
+    # Whole-result single star allele only (e.g. "*2"), not parts of "*1/*2".
+    if re.fullmatch(r"\*\d+", stripped.replace(" ", "")):
+        add(stripped.replace(" ", ""))
+
     for m in re.finditer(r'([A-Za-zА-Яа-я0-9*]+(?:/[A-Za-zА-Яа-я0-9*]+)+)', r):
         val = m.group(1)
         if len(val) <= 12:
             add(val)
 
     r_low = r.lower()
-    for name, (ref, mut) in KNOWN_VARIANTS.items():
+    for name, spec in KNOWN_VARIANTS.items():
+        if not isinstance(spec, tuple):
+            continue
+        ref, mut = spec
         if name in r_low:
             if het:
                 add(ref + mut)
@@ -349,7 +568,7 @@ def extract_genotype_candidates(result: str) -> list[str]:
                 add(ref + mut)
             break
 
-    if not candidates:
+    if not candidates or len(candidates) <= 2:
         for m in RE_VARIANT.finditer(r):
             ref, mut = _extract_variant_alleles(m.group(0))
             if not ref or not mut:
@@ -362,6 +581,13 @@ def extract_genotype_candidates(result: str) -> list[str]:
             else:
                 add(mut + mut)
                 add(ref + mut)
+
+    # Letter pairs for sports genes (RR/RX/XX) — always, not only het/hom wording.
+    for m in RE_SIMPLE_LETTER_PAIR.finditer(r):
+        pair = m.group(1)
+        if pair.upper() == pair or not all(c in "ACGTacgt" for c in pair):
+            add(pair.upper())
+            add(pair)
 
     if het or hom:
         for m in RE_PAIR_ANY.finditer(r):
@@ -457,9 +683,16 @@ def _row_with_specific_genotype(row: dict, display_gt: str, matched_column: Opti
 def find_genotype_rows_for_candidates(gene: dict, candidates: list[str]) -> list[dict]:
     if not candidates:
         return []
-    cand_norm = [(c, _normalize(c)) for c in candidates if _normalize(c)]
+    cand_norm = [
+        (c, _normalize(c), _polarity(c))
+        for c in candidates
+        if _normalize(c)
+    ]
     if not cand_norm:
         return []
+    # If the patient result includes Positive/Negative, only accept rows
+    # with the same polarity (avoid "*07:01" matching both).
+    patient_pols = {p for _, _, p in cand_norm if p}
 
     GT_COLUMNS = {'генотип', 'аллели', 'alleles', 'genotype'}
 
@@ -469,6 +702,7 @@ def find_genotype_rows_for_candidates(gene: dict, candidates: list[str]) -> list
 
     matches = []
     seen_rows = set()
+    seen_genotypes = set()
 
     for sec in gene["sections"]:
         for tbl in sec["tables"]:
@@ -481,26 +715,49 @@ def find_genotype_rows_for_candidates(gene: dict, candidates: list[str]) -> list
 
             for row in tbl["rows"]:
                 row_key = tuple(sorted((k, str(v)) for k, v in row.items() if v))
+                # Prefer polarity-aligned / direct letter-pair hits.
                 best_match = None
+                best_score = -1
 
                 for gt_col in gt_cols:
                     row_gt = row.get(gt_col, "").strip()
                     if not row_gt:
                         continue
                     row_norm = _normalize(row_gt)
-                    for orig, cn in cand_norm:
+                    row_pol = _polarity(row_gt)
+                    if patient_pols and row_pol and row_pol not in patient_pols:
+                        continue
+                    row_gt_u = row_gt.strip().upper()
+                    for orig, cn, c_pol in cand_norm:
                         matched = False
-                        if cn == row_norm:
+                        score = 0
+                        # Direct string match for sports letter pairs (RR/RX/XX).
+                        if _is_simple_letter_pair(orig) and _is_simple_letter_pair(row_gt):
+                            if orig.strip().upper() == row_gt_u:
+                                matched = True
+                                score = 3
+                        if not matched and cn == row_norm:
                             matched = True
-                        elif cn.replace('/', '') == row_norm.replace('/', ''):
+                            score = 2
+                        elif not matched and cn.replace('/', '') == row_norm.replace('/', ''):
                             matched = True
-                        elif _is_star_overlap(cn, row_norm):
+                            score = 1
+                        elif not matched and _is_star_overlap(cn, row_norm):
                             matched = True
-                        if matched:
+                            score = 1
+                        elif not matched and _hgvs_diplotype_in_row(cn, row_norm):
+                            matched = True
+                            score = 2
+                        if not matched:
+                            continue
+                        # Reject HLA Positive vs Negative mismatches.
+                        if c_pol and row_pol and c_pol != row_pol:
+                            continue
+                        if c_pol and row_pol and c_pol == row_pol:
+                            score += 2
+                        if score > best_score:
+                            best_score = score
                             best_match = (row_gt, orig, gt_col)
-                            break
-                    if best_match:
-                        break
 
                 if not best_match:
                     continue
@@ -510,6 +767,20 @@ def find_genotype_rows_for_candidates(gene: dict, candidates: list[str]) -> list
 
                 row_gt, orig, gt_col = best_match
                 display_gt = _specific_matched_genotype(row_gt, orig)
+                # Prefer patient letter-pair / HLA allele / phased HGVS display.
+                if "c.[" in (orig or "") and "];[" in (orig or ""):
+                    display_gt = orig.strip()
+                elif _is_simple_letter_pair(orig):
+                    display_gt = orig.strip().upper()
+                elif _polarity(orig) or RE_HLA_ALLELE.search(orig or ""):
+                    display_gt = _strip_polarity(orig) or display_gt
+                gkey = _normalize(display_gt) or _normalize(row_gt)
+                # Include polarity in dedupe key so Positive/Negative stay distinct
+                # when both somehow match without patient polarity.
+                gkey_full = f"{gkey}|{_polarity(row_gt)}"
+                if gkey_full in seen_genotypes:
+                    continue
+                seen_genotypes.add(gkey_full)
                 matches.append({
                     "section": sec, "table": tbl, "row": row,
                     "matched_field": display_gt, "matched_candidate": orig, "matched_column": gt_col,
@@ -711,11 +982,701 @@ def find_pgx_annotations(gene: dict, patient_alleles: set, top_n: int = 50) -> d
 #  Интерпретация гена
 # ============================================================
 
+_SKIP_REC = re.compile(
+    r"et al\.|jaiswal|мыши|мышь|in vitro|pmid|pmcid|omim \*|mouse|mice",
+    re.IGNORECASE,
+)
+_ACTION_REC = re.compile(
+    r"(рекомендуется|рекомендуются|снизить|снижение|контроль|избегать|замена|"
+    r"мониторинг|противопоказан|не рекоменду|требуется|не назначать|начальная\s+доза)",
+    re.IGNORECASE,
+)
+
+
+def _is_actionable_recommendation(text: str, *, allow_long: bool = False) -> bool:
+    """Select recommendation bullets. Length is not a truncation.
+
+    Unscoped text longer than 250 characters is left out so a narrative
+    paragraph is not promoted to a recommendation. A bullet that names a
+    genotype, diplotype, isoform, or carrier is kept in full.
+    """
+    t = _strip_md(text or "").strip()
+    if not t:
+        return False
+    if _SKIP_REC.search(t):
+        return False
+    if len(t) > 250 and not allow_long:
+        return False
+    return bool(_ACTION_REC.search(t))
+
+
 def _collect_recommendations(gene: dict) -> list[str]:
     recs = []
+    seen = set()
     for sec in gene["sections"]:
-        recs.extend(sec.get("bullets", []))
-    return recs
+        for raw in sec.get("bullets", []):
+            t = _strip_md(str(raw)).strip()
+            if not _is_actionable_recommendation(t, allow_long=_recommendation_is_scoped(t)):
+                continue
+            key = t.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            recs.append(t)
+    return recs if recs else ["Специфических рекомендаций нет"]
+
+
+def _genotype_tokens(text: str) -> list[str]:
+    """Nucleotide pairs in a genotype label. Heterozygotes are sorted."""
+    trans = str.maketrans({
+        "А": "A", "С": "C", "Т": "T", "Г": "G",
+        "а": "a", "с": "c", "т": "t", "г": "g",
+    })
+    s = (text or "").translate(trans)
+    out = []
+    for m in re.finditer(r"(?<![A-Za-z])([ACGT]{2})(?![A-Za-z])", s, re.I):
+        pair = m.group(1).upper()
+        token = "".join(sorted(pair)) if pair[0] != pair[1] else pair
+        if token not in out:
+            out.append(token)
+    return out
+
+
+def _matched_tokens(info: dict) -> set[str]:
+    tokens: set[str] = set()
+    for m in info.get("matches") or []:
+        tokens.update(_genotype_tokens(str(m.get("genotype") or "")))
+    if not tokens and info.get("matched_genotype"):
+        tokens.update(_genotype_tokens(str(info.get("matched_genotype") or "")))
+    return tokens
+
+
+def _row_phenotype(info: dict) -> str:
+    row = info.get("full_row") or {}
+    if not isinstance(row, dict):
+        return ""
+    return _strip_md(str(row.get("Фенотип") or row.get("Phenotype") or "")).strip()
+
+
+def _phenotype_kind(text: str) -> str:
+    low = (text or "").lower()
+    if "медлен" in low or "slow" in low or "poor metabol" in low:
+        return "slow"
+    if "промежуточ" in low or "intermediate" in low:
+        return "intermediate"
+    if "быстр" in low or "rapid" in low or "ultrarapid" in low:
+        return "fast"
+    if "нормальн" in low or "normal metabol" in low:
+        return "normal"
+    return ""
+
+
+def _leading_scope_groups(bullet: str) -> list[set[str]]:
+    """Genotype alternatives at the start of a bullet, e.g. 'GA / AA' or 'CT+AC'."""
+    prefix = (bullet or "").split(":", 1)[0].strip()
+    if not prefix or len(prefix) > 80:
+        return []
+    stripped = re.sub(r"\([^)]*\)", "", prefix).strip()
+    # "GG" is a genotype. "GGCT" is an identifier, not the GG genotype.
+    if re.match(r"[ACGT]{3,}", stripped, re.I):
+        return [{"__not_a_genotype__"}]
+    if not re.match(r"([ACGT]{2}|гомозигот|гетерозигот)(?![A-Za-z])", stripped, re.I):
+        return []
+    body = re.sub(r"\([^)]*\)", " ", prefix)
+    groups = []
+    for chunk in re.split(r"/|или|,|;", body):
+        tokens = _genotype_tokens(chunk)
+        if tokens:
+            groups.append(set(tokens))
+    return groups
+
+
+def _recommendation_is_scoped(text: str) -> bool:
+    """True when the bullet itself states which genotype it applies to."""
+    groups = _leading_scope_groups(text)
+    if groups and groups != [{"__not_a_genotype__"}]:
+        return True
+    if _star_groups(text) or _isoform_groups(text):
+        return True
+    return bool(re.search(r"носител", text or "", re.I))
+
+
+def _isoform_groups(bullet: str) -> list[set[str]]:
+    """'E3/E4 или E4/E4' → [{E3, E4}, {E4}]. Empty when the bullet is not an isoform label."""
+    prefix = (bullet or "").split(":", 1)[0].strip()
+    if not re.match(r"E[234]", prefix, re.I):
+        return []
+    groups = []
+    for chunk in re.split(r"или|,|;", prefix):
+        found = {m.group(0).upper() for m in re.finditer(r"E[234]", chunk, re.I)}
+        if found:
+            groups.append(found)
+    return groups
+
+
+def _star_groups(bullet: str) -> list[set[str]]:
+    """'*1/*2, *1/*3' → [{*1, *2}, {*1, *3}]. Empty unless the bullet starts with a star allele."""
+    prefix = (bullet or "").split(":", 1)[0].strip()
+    if not prefix.startswith("*"):
+        return []
+    groups = []
+    for chunk in re.split(r",|или|;", prefix):
+        found = set(re.findall(r"\*\d+", chunk))
+        if found:
+            groups.append(found)
+    return groups
+
+
+def _patient_labels(info: dict) -> set[str]:
+    chunks = [str(info.get("matched_genotype") or "")]
+    chunks.extend(str(m.get("genotype") or "") for m in info.get("matches") or [])
+    labels: set[str] = set()
+    for chunk in chunks:
+        labels.update(m.group(0).upper() for m in re.finditer(r"E[234]", chunk, re.I))
+        labels.update(re.findall(r"\*\d+", chunk))
+    return labels
+
+
+def _parenthetical_star_scope(bullet: str) -> set[str]:
+    """Star alleles named as the subject of a bullet, e.g. '(*2, *3)'.
+
+    Only the first parenthetical in the opening of the bullet counts, so a
+    later citation cannot pull in an unrelated diplotype.
+    """
+    head = (bullet or "")[:80]
+    found = re.search(r"\(([^)]*)\)", head)
+    if not found:
+        return set()
+    return set(re.findall(r"\*\d+", found.group(1)))
+
+
+_LEIDEN_IDENTITY = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?:rs6025|leiden|fvl)(?![A-Za-z0-9])"
+    r"|(?<![0-9A-Za-zА-Яа-яЁё])лейден(?![0-9A-Za-zА-Яа-яЁё])"
+)
+
+
+def _leiden_identity(text: str) -> bool:
+    """True when the text itself names Factor V Leiden / rs6025."""
+    return bool(_LEIDEN_IDENTITY.search(text or ""))
+
+
+_C677T_IDENTITY = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?:c677t|rs1801133)(?![A-Za-z0-9])"
+)
+
+
+def _c677t_identity(text: str) -> bool:
+    """True when the text itself names MTHFR C677T or rs1801133."""
+    return bool(_C677T_IDENTITY.search(text or ""))
+
+
+def _allele_carried(patient: set[str], ref: str, mut: str) -> bool:
+    if ref in {"", "ins"} or mut in {"", "ins"}:
+        return False
+    return any(
+        mut.upper() in token and token != (ref + ref).upper()
+        for token in patient
+    )
+
+
+def _bullet_applies(bullet: str, info: dict) -> bool:
+    """Keep a gene bullet only when the interpreted genotype supports it.
+
+    A leading genotype, star diplotype, or APOE isoform scope is a patient
+    finding only when that genotype was matched. The carrier phrase
+    ("носителям …") is checked on its own, so a mention of a second variant
+    later in the sentence does not erase a valid finding. A bullet whose
+    phenotype label contradicts the matched row is not used.
+    """
+    if bullet == "Специфических рекомендаций нет":
+        return True
+    patient = _matched_tokens(info)
+    labels = _patient_labels(info)
+    groups = _leading_scope_groups(bullet)
+    if groups and not any(group <= patient for group in groups):
+        return False
+    isoform_groups = _isoform_groups(bullet)
+    if isoform_groups and not any(group == labels for group in isoform_groups):
+        return False
+    star_groups = _star_groups(bullet)
+    if star_groups and not any(group == labels for group in star_groups):
+        return False
+    paren_stars = _parenthetical_star_scope(bullet)
+    if paren_stars:
+        patient_stars = {item for item in labels if str(item).startswith("*")}
+        if not (paren_stars & patient_stars):
+            return False
+    if groups and patient:
+        row_kind = _phenotype_kind(_row_phenotype(info))
+        bullet_kind = _phenotype_kind(bullet.split(":", 1)[0])
+        if row_kind and bullet_kind and row_kind != bullet_kind:
+            return False
+    window_m = re.search(r"носител\w*\s+([^,;(]{0,24})", bullet, re.I)
+    if not window_m:
+        return True
+    window = window_m.group(1)
+    evidence = " ".join([
+        str(info.get("patient_result") or ""),
+        str(info.get("matched_genotype") or ""),
+        str(info.get("patient_comment") or ""),
+    ]).lower()
+    for rsid in re.findall(r"rs\d+", window, re.I):
+        if rsid.lower() not in evidence:
+            return False
+    allele_m = re.search(r"([ACGT])-аллел", window, re.I)
+    if allele_m and not any(allele_m.group(1).upper() in token for token in patient):
+        return False
+    isoforms = {
+        m.group(0).upper()
+        for m in re.finditer(r"(?<![A-Za-z0-9])E[234](?![A-Za-z0-9])", window, re.I)
+    }
+    if isoforms:
+        patient_isoforms = {item.upper() for item in labels if re.fullmatch(r"E[234]", item, re.I)}
+        if not isoforms <= patient_isoforms:
+            return False
+    aliases = {
+        "fvl": ("C", "T"),
+        "leiden": ("C", "T"),
+        "лейден": ("C", "T"),
+    }
+    named = []
+    low_window = window.lower()
+    for name, spec in KNOWN_VARIANTS.items():
+        if isinstance(spec, tuple) and name in low_window:
+            named.append(spec)
+    for name, spec in aliases.items():
+        if name in low_window:
+            named.append(spec)
+    for spec in named:
+        if not _allele_carried(patient, spec[0], spec[1]):
+            return False
+    return True
+
+
+def _filter_recommendations(info: dict) -> None:
+    kept = [
+        bullet for bullet in (info.get("recommendations") or [])
+        if _bullet_applies(bullet, info)
+    ]
+    info["recommendations"] = kept or ["Специфических рекомендаций нет"]
+
+
+def _named_variants(text: str) -> list[str]:
+    """Variant names as whole tokens, not as pieces of a longer identifier."""
+    low = (text or "").lower()
+    found = []
+    for name, spec in KNOWN_VARIANTS.items():
+        if not isinstance(spec, tuple) or len(name) < 4:
+            continue
+        if re.search(
+            rf"(?<![0-9a-zа-яё]){re.escape(name)}(?![0-9a-zа-яё])",
+            low,
+        ):
+            found.append(name)
+    return found
+
+
+def _mthfr_genotype_is_ambiguous(text: str) -> bool:
+    """A bare MTHFR nucleotide pair does not say whether the variant is C677T."""
+    if _c677t_identity(text) or _named_variants(text):
+        return False
+    return bool(_genotype_tokens(text))
+
+
+def _f5_genotype_is_ambiguous(text: str) -> bool:
+    """A bare F5 nucleotide pair does not say which variant was assayed."""
+    if _leiden_identity(text) or _named_variants(text):
+        return False
+    return bool(_genotype_tokens(text))
+
+
+def _mthfr_coverage_note(info: dict) -> str:
+    """State what matched, what did not, and that no combined phenotype was calculated."""
+    if (info.get("gene") or "").upper() != "MTHFR":
+        return ""
+    unmatched = info.get("unmatched_parts") or []
+    if not unmatched or not info.get("matches"):
+        return ""
+    variants = info.get("matched_variants") or []
+    named = ", ".join(variants) if variants else (info.get("matched_genotype") or "")
+    gt = info.get("matched_genotype") or ""
+    row = info.get("full_row") or {}
+    risk = (info.get("clinical_risk") or "").strip()
+    if not risk and isinstance(row, dict):
+        risk = _strip_md(str(row.get("Клинический риск") or row.get("Clinical risk") or "")).strip()
+    bits = [f"Сопоставлен вариант {named} ({gt})."]
+    for part in unmatched:
+        bits.append(f"«{part}» не сопоставлен с таблицей генотипов.")
+    bits.append(
+        "Сочетанный фенотип не рассчитан: данных по всем указанным вариантам недостаточно."
+    )
+    if risk and "специфических рекомендаций нет" not in risk.lower():
+        bits.append(f"Клинический риск сопоставленного варианта: {risk.rstrip('.')}.")
+    return " ".join(bits)
+
+
+def _section_accepts_variant(section: dict, gene: dict, source_part: str) -> bool:
+    """A named variant may match only a table that is about that variant.
+
+    C677T and A1298C are not interchangeable just because both can spell CC.
+    """
+    named = _named_variants(source_part)
+    if not named:
+        return True
+    blob = f"{section.get('title') or ''} {gene.get('header') or ''}"
+    header_named = _named_variants(blob)
+    if not header_named:
+        return True
+    return any(name in header_named for name in named)
+
+
+# Application-version evidence, not knowledge-base snapshot data.
+# ``_STAR_EVIDENCE`` and ``_CPIC_BY_DRUG`` (and the sibling maps below) are
+# shipped with this interpreter. A historical report still uses the tables
+# from the application version that generated it. A later change should record
+# that application version on the report, or move these tables into the
+# snapshot, before treating them as reproducible clinical content.
+_STAR_EVIDENCE = {
+    "CYP2C19": {"*2": "rs4244285 G>A", "*3": "rs4986893 G>A", "*17": "rs12248560 C>T"},
+    "CYP2C9": {"*2": "rs1799853 C>T", "*3": "rs1057910 A>C"},
+}
+_GENE_RSID_EVIDENCE = {
+    "MTHFR": "rs1801133 C>T",
+    "F5": "rs6025 C>T",
+    "F2": "rs1799963 G>A",
+    "NQO1": "rs1800566 C>T",
+    "SLCO1B1": "rs4149056 T>C",
+    "APOE": "rs429358 T>C / rs7412 C>T",
+    "VKORC1": "rs9923231 C>T",
+}
+_CPIC_BY_DRUG = {
+    "клопидогрел": "CPIC Guideline for Clopidogrel (2022)",
+    "clopidogrel": "CPIC Guideline for Clopidogrel (2022)",
+    "варфарин": "CPIC Guideline for Warfarin (2017)",
+    "warfarin": "CPIC Guideline for Warfarin (2017)",
+    "фенитоин": "CPIC Guideline for Phenytoin (2020)",
+    "phenytoin": "CPIC Guideline for Phenytoin (2020)",
+    "симвастатин": "CPIC Guideline for Statins (2022)",
+    "statin": "CPIC Guideline for Statins (2022)",
+    "омепразол": "CPIC Guideline for Proton Pump Inhibitors (2020)",
+    "лансопразол": "CPIC Guideline for Proton Pump Inhibitors (2020)",
+}
+_CPIC_BY_GENE = {
+    "CYP2C19": "CPIC Guideline for Clopidogrel (2022)",
+    "CYP2C9": "CPIC Guideline for Warfarin (2017)",
+    "SLCO1B1": "CPIC Guideline for Statins (2022)",
+    "CYP2D6": "CPIC Guideline for CYP2D6 substrates",
+    "VKORC1": "CPIC Guideline for Warfarin (2017)",
+}
+
+
+def _phenotype_codes(pheno: str) -> set[str]:
+    codes: set[str] = set()
+    if not pheno:
+        return codes
+    for m in re.finditer(r"\b(IM|PM|NM|UM|RM|EM)\b", pheno, re.I):
+        codes.add(m.group(1).upper())
+    low = pheno.lower()
+    if "intermediate" in low or "промежуточ" in low:
+        codes.add("IM")
+    if "poor metabol" in low or "медленн" in low:
+        codes.add("PM")
+    if "normal metabol" in low or "extensive" in low:
+        codes.add("NM")
+    return codes
+
+
+def _evidence_from_text(blob: str) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for m in re.finditer(r"(rs\d+)(?:\s+([ACGT])\s*[/>]\s*([ACGT]))?", blob or "", re.I):
+        rsid = m.group(1).lower()
+        if rsid in seen:
+            continue
+        seen.add(rsid)
+        if m.group(2) and m.group(3):
+            ref, alt = m.group(2).upper(), m.group(3).upper()
+            if ref == alt:
+                continue
+            found.append(f"{rsid} {ref}>{alt}")
+        else:
+            found.append(rsid)
+    return found
+
+
+def _evidence_from_stars(gene_name: str, result: str) -> list[str]:
+    mapping = _STAR_EVIDENCE.get(gene_name.upper(), {})
+    out: list[str] = []
+    for star in re.findall(r"\*\d+", result or ""):
+        item = mapping.get(star)
+        if item and item not in out:
+            out.append(item)
+    return out
+
+
+def _pick_guideline(gene_name: str, drug: str, kb_source: str) -> str:
+    drug_l = (drug or "").lower()
+    src_u = (kb_source or "").upper()
+    for key, title in _CPIC_BY_DRUG.items():
+        if key in drug_l and (not kb_source or "CPIC" in src_u):
+            return title
+    if kb_source:
+        extra = f" ({drug})" if drug else ""
+        return f"{kb_source}{extra}"
+    return _CPIC_BY_GENE.get(gene_name.upper(), "GenomIQ knowledge base")
+
+
+def _source_from_gene_tables(gene: Optional[dict], gene_name: str, pheno: str) -> str:
+    if not gene:
+        return _CPIC_BY_GENE.get(gene_name.upper(), "GenomIQ knowledge base")
+    codes = _phenotype_codes(pheno)
+    ranked: list[str] = []
+    for sec in gene.get("sections", []):
+        for tbl in sec.get("tables", []):
+            headers = tbl.get("headers") or []
+            src_col = next((h for h in headers if "источник" in h.lower() or "source" in h.lower()), None)
+            if not src_col:
+                continue
+            gt_col = next((h for h in headers if "генотип" in h.lower() or "фенотип" in h.lower()), None)
+            drug_col = next((h for h in headers if "препарат" in h.lower() or "drug" in h.lower()), None)
+            for row in tbl.get("rows") or []:
+                src = _strip_md(str(row.get(src_col, "") or "")).strip()
+                if not src:
+                    continue
+                gt = str(row.get(gt_col, "") or "") if gt_col else ""
+                drug = _strip_md(str(row.get(drug_col, "") or "")).strip() if drug_col else ""
+                if codes and gt and not any(c in gt.upper() for c in codes):
+                    continue
+                ranked.append(_pick_guideline(gene_name, drug, src))
+        blob = " ".join(sec.get("bullets") or []) + " " + (sec.get("text") or "")
+        m = re.search(r"CPIC[^\n.*]{0,60}", blob, re.I)
+        if m and "отсутств" not in m.group(0).lower():
+            ranked.append(m.group(0).strip().rstrip(" ,;"))
+    if ranked:
+        return ranked[0]
+    return _CPIC_BY_GENE.get(gene_name.upper(), "GenomIQ knowledge base")
+
+
+def build_why_evidence(patient_gene: dict, gene: Optional[dict], info: dict) -> dict:
+    """Exact evidence for the HTML Why? block: source, variant, annotation."""
+    name = info.get("gene") or patient_gene.get("gene", "")
+    gt = info.get("matched_genotype") or patient_gene.get("result", "") or "—"
+    row = info.get("full_row") or {}
+    pheno = _strip_md(str(row.get("Фенотип") or row.get("Phenotype") or "")).strip()
+    annotation = _strip_md(
+        str(row.get("Клинический риск") or row.get("Clinical risk") or "")
+    ).strip()
+    if not annotation:
+        recs = info.get("recommendations") or []
+        annotation = recs[0] if recs else ""
+
+    comment = patient_gene.get("comment") or info.get("patient_comment") or ""
+    evidence_bits = _evidence_from_text(f"{patient_gene.get('result', '')} {comment}")
+    if not evidence_bits:
+        evidence_bits = _evidence_from_stars(name, patient_gene.get("result") or gt)
+    if not evidence_bits:
+        fallback = _GENE_RSID_EVIDENCE.get(name.upper())
+        # Attach the gene-level variant only after a non-reference genotype matched.
+        # A reference result, or no match at all, is not evidence the variant was found.
+        pair = _nuc_pair(str(info.get("matched_genotype") or ""))
+        change = re.search(r"([ACGT])\s*>\s*([ACGT])", fallback or "", re.I)
+        reference_or_unmatched = (
+            not info.get("matched_genotype")
+            or (
+                len(pair) == 2
+                and pair[0] == pair[1]
+                and change is not None
+                and pair[0] == change.group(1).upper()
+            )
+        )
+        if fallback and not reference_or_unmatched:
+            evidence_bits = [fallback]
+    evidence = "; ".join(evidence_bits)
+
+    source = _source_from_gene_tables(gene, name, pheno)
+    parts = [f"{name} {gt}".strip()]
+    if pheno:
+        parts[0] = f"{name} {gt} → {pheno}"
+    sentence = parts[0] + "."
+    if source:
+        sentence += f" Source: {source}."
+    if evidence:
+        sentence += f" Evidence: {evidence}."
+    return {
+        "sentence": sentence,
+        "source": source,
+        "evidence": evidence,
+        "phenotype": pheno,
+        "annotation": annotation,
+    }
+
+
+def _with_why(info: dict, patient_gene: dict, gene: Optional[dict] = None) -> dict:
+    info["why"] = build_why_evidence(patient_gene, gene, info)
+    row = info.get("full_row") or {}
+    info["clinical_risk"] = _strip_md(
+        str(row.get("Клинический риск") or row.get("Clinical risk") or "")
+    ).strip()
+    return info
+
+
+def _result_gt_blob(r: dict) -> str:
+    """Genotype text that alerts and the summary are allowed to trust.
+
+    The raw patient string is not included. A variant name such as G20210A
+    sitting next to a reference genotype GG would otherwise be read as AG.
+    """
+    parts = []
+    for m in r.get("matches") or []:
+        gt = str(m.get("genotype") or "").strip()
+        if gt:
+            parts.append(gt)
+    if not parts and r.get("matched_genotype"):
+        parts.append(str(r.get("matched_genotype")))
+    return " ".join(parts)
+
+
+def _nuc_pair(blob: str) -> str:
+    s = re.sub(r"\([^)]*\)", "", blob or "")
+    s = s.replace("/", "").replace("|", "").replace(" ", "")
+    m = re.search(r"[ACGTacgt]{2}", s)
+    if not m:
+        return ""
+    pair = m.group(0).upper()
+    return "".join(sorted(pair)) if pair[0] != pair[1] else pair
+
+
+def _star_pair(blob: str) -> str:
+    m = re.search(r"(\*\d+)\s*/\s*(\*\d+)", blob or "")
+    if not m:
+        return ""
+    a, b = m.group(1), m.group(2)
+    ordered = sorted([a, b], key=lambda x: int(x[1:] or 0))
+    return f"{ordered[0]}/{ordered[1]}"
+
+
+def collect_critical_alerts(results: list) -> list[dict]:
+    """High-risk combinations for the HTML critical-alert banner."""
+    alerts = []
+    seen = set()
+    for r in results or []:
+        gene = (r.get("gene") or "").upper()
+        blob = _result_gt_blob(r)
+        nuc = _nuc_pair(blob)
+        star = _star_pair(blob)
+        text = None
+        key = None
+        if gene == "F5" and nuc in {"CT", "TT"} and _leiden_identity(
+            f"{r.get('patient_result') or ''} {r.get('patient_comment') or ''}"
+        ):
+            key, text = "F5", (
+                "Гормональные контрацептивы не рекомендуются (требуется индивидуальная оценка; "
+                "риск тромбоза, RR=34.7). Решение о применении должно приниматься врачом "
+                "с учетом семейного тромботического анамнеза."
+            )
+        elif gene == "F2" and nuc in {"AG", "AA"}:
+            key, text = "F2", (
+                "Гормональные контрацептивы не рекомендуются (требуется индивидуальная оценка). "
+                "Решение о применении должно приниматься врачом с учетом семейного "
+                "тромботического анамнеза."
+            )
+        elif gene == "CYP2C19" and star in {"*1/*2", "*2/*2", "*2/*3", "*3/*3"}:
+            key, text = "CYP2C19", (
+                "Снижение эффективности клопидогреля. Рекомендуется замена на тикагрелор или прасугрел."
+            )
+        elif gene == "MTHFR" and nuc == "TT" and _c677t_identity(
+            f"{r.get('patient_result') or ''} {r.get('patient_comment') or ''}"
+        ):
+            key, text = "MTHFR", (
+                "Ассоциация с повышением гомоцистеина; контроль уровня гомоцистеина. "
+                "Клиническая значимость для тромбоза/невынашивания обсуждается "
+                "(ACMG не рекомендует рутинное тестирование)."
+            )
+        elif gene == "SLCO1B1" and nuc in {"CT", "CC"}:
+            key, text = "SLCO1B1", (
+                "Повышенный риск миопатии на симвастатине. Снизить дозу или заменить на розувастатин/правастатин."
+            )
+        if key and key not in seen:
+            seen.add(key)
+            alerts.append({"gene": key, "genotype": r.get("patient_result") or "", "text": text})
+    return alerts
+
+
+def build_doctors_note(results: list) -> str:
+    """Selectable clinical summary for the referring physician."""
+    sentences = []
+    for r in results or []:
+        gene = (r.get("gene") or "").upper()
+        if r.get("ambiguous_variant") and r.get("note"):
+            sentences.append(f"{gene}: {r['note']}")
+            continue
+        if r.get("coverage_note"):
+            sentences.append(f"{gene}: {r['coverage_note']}")
+            continue
+        if r.get("status") not in {"matched", "matched_annotation_only"}:
+            continue
+        blob = _result_gt_blob(r)
+        nuc = _nuc_pair(blob)
+        star = _star_pair(blob)
+        gt = (r.get("patient_result") or r.get("matched_genotype") or "").strip()
+        risk = (r.get("clinical_risk") or "").strip()
+        pheno = _row_phenotype(r)
+        paren = " ".join(re.findall(r"\(([^)]*)\)", r.get("patient_result") or ""))
+        phenotype_conflict = bool(
+            pheno
+            and _phenotype_kind(paren)
+            and _phenotype_kind(pheno)
+            and _phenotype_kind(paren) != _phenotype_kind(pheno)
+        )
+        if gene == "F5" and nuc in {"CT", "TT"} and _leiden_identity(
+            f"{r.get('patient_result') or ''} {r.get('patient_comment') or ''}"
+        ):
+            zyg = "гомозиготная" if nuc == "TT" else "гетерозиготная"
+            sentences.append(
+                f"У пациента выявлена {zyg} мутация F5 (Лейден). "
+                "Гормональные контрацептивы не рекомендуются (требуется индивидуальная оценка); "
+                "решение о применении должно приниматься врачом с учетом семейного "
+                "тромботического анамнеза; контроль гематолога."
+            )
+        elif gene == "F2" and nuc in {"AG", "AA"}:
+            sentences.append(
+                "Выявлен вариант F2 G20210A — гормональные контрацептивы не рекомендуются "
+                "(требуется индивидуальная оценка); решение о применении должно приниматься "
+                "врачом с учетом семейного тромботического анамнеза."
+            )
+        elif gene == "CYP2C19" and star in {"*1/*2", "*2/*2", "*2/*3", "*3/*3"}:
+            sentences.append(
+                f"Выявлена мутация CYP2C19 {star} — снижение эффективности клопидогреля, "
+                "рекомендована замена на тикагрелор."
+            )
+        elif gene == "MTHFR" and nuc == "TT" and _c677t_identity(
+            f"{r.get('patient_result') or ''} {r.get('patient_comment') or ''}"
+        ):
+            sentences.append(
+                "Выявлена гомозиготная мутация MTHFR C677T (TT) — ассоциация с повышением "
+                "гомоцистеина; контроль гомоцистеина. Клиническая значимость для "
+                "тромбоза/невынашивания обсуждается (ACMG не рекомендует рутинное тестирование)."
+            )
+        elif gene == "SLCO1B1" and nuc in {"CT", "CC"}:
+            sentences.append(
+                "Выявлен вариант SLCO1B1 — повышенный риск миопатии на симвастатине; "
+                "снизить дозу или заменить на розувастатин/правастатин."
+            )
+        elif phenotype_conflict:
+            shown = (r.get("matched_genotype") or gt).strip()
+            sentences.append(f"{gene} ({shown}): {pheno.rstrip('.')}.")
+        elif risk and "специфических рекомендаций нет" not in risk.lower():
+            subject = gt
+            if r.get("unmatched_parts") and r.get("matched_genotype"):
+                subject = str(r.get("matched_genotype")).strip()
+            sentences.append(f"{gene} ({subject}): {risk.rstrip('.')}." )
+        for part in r.get("unmatched_parts") or []:
+            sentences.append(
+                f"{gene}: «{part}» не сопоставлен с таблицей генотипов; "
+                "вывод по этому фрагменту не сделан."
+            )
+    return " ".join(sentences)
 
 def split_result_into_parts(result: str) -> list[str]:
     parts = re.split(r',\s*(?=(?:[A-Za-z]{1,3}[\d\.]*[A-Za-z]|rs\d|\*))', result)
@@ -773,15 +1734,14 @@ def _try_apoe_isoform(raw_name, patient_gene, gene, group_name, pgx_result):
         return None
     isoform_str = m.group(0).upper().replace(' ', '')
     recommendations = _collect_recommendations(gene)
+    isoform_re = re.compile(rf"(?<![A-Z0-9]){re.escape(isoform_str)}(?![A-Z0-9])")
     for sec in gene["sections"]:
         for tbl in sec["tables"]:
             for row in tbl["rows"]:
-                for col_name, cell_val in row.items():
-                    if not cell_val: continue
-                    cell_clean = _strip_md(str(cell_val)).upper().replace(' ', '')
-                    if isoform_str in cell_clean:
-                        clean_isoform = _strip_md(row.get("Изоформа", isoform_str))
-                        return {
+                isoform_cell = _strip_md(str(row.get("Изоформа") or "")).upper().replace(" ", "")
+                if isoform_cell and isoform_re.search(isoform_cell):
+                    clean_isoform = _strip_md(row.get("Изоформа", isoform_str))
+                    return {
                             "gene": raw_name, "group": group_name,
                             "patient_result": patient_gene["result"],
                             "patient_comment": patient_gene.get("comment", ""),
@@ -811,12 +1771,12 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
                 break
 
     if base_entry is None:
-        return {
+        return _with_why({
             "gene": raw_name, "patient_result": patient_gene["result"],
             "patient_comment": patient_gene.get("comment", ""),
             "status": "not_in_knowledge_base", "matches": [],
             "pgx_annotations": [], "pgx_no_match_info": None,
-        }
+        }, patient_gene, None)
 
     group_name, gene = base_entry
 
@@ -825,10 +1785,14 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
     pgx_result = find_pgx_annotations(gene, patient_alleles)
 
     special = _try_deletion_genes(raw_name, patient_gene, gene, group_name, pgx_result)
-    if special is not None: return special
+    if special is not None:
+        _filter_recommendations(special)
+        return _with_why(special, patient_gene, gene)
 
     apoe_special = _try_apoe_isoform(raw_name, patient_gene, gene, group_name, pgx_result)
-    if apoe_special is not None: return apoe_special
+    if apoe_special is not None:
+        _filter_recommendations(apoe_special)
+        return _with_why(apoe_special, patient_gene, gene)
 
     from pgx_match import try_exact_interpretation
     exact = try_exact_interpretation(patient_gene, gene, group_name, pgx_result)
@@ -841,7 +1805,7 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
     if _is_normal(patient_gene["result"]) and has_table:
         wild_row = _find_wild_type_row(gene)
         if wild_row:
-            return {
+            info = {
                 "gene": raw_name, "group": group_name,
                 "patient_result": patient_gene["result"],
                 "patient_comment": patient_gene.get("comment", ""),
@@ -856,6 +1820,8 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
                 "pgx_annotations": pgx_result["matches"],
                 "pgx_no_match_info": pgx_result["no_match_info"],
             }
+            _filter_recommendations(info)
+            return _with_why(info, patient_gene, gene)
 
     parts = split_result_into_parts(patient_gene["result"])
     all_matches = []
@@ -866,15 +1832,30 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
         if has_table and cands:
             matches = find_genotype_rows_for_candidates(gene, cands)
             for m in matches:
+                c677t_named = raw_name.upper() == "MTHFR" and _c677t_identity(part)
+                if not _section_accepts_variant(m.get("section") or {}, gene, part):
+                    # rs1801133 is the project's identifier for the C677T table.
+                    if not c677t_named:
+                        continue
+                # A nucleotide pair does not identify Factor V Leiden or MTHFR C677T.
+                if raw_name.upper() == "F5" and not _leiden_identity(part):
+                    continue
+                if raw_name.upper() == "MTHFR" and not c677t_named:
+                    continue
                 m["source_part"] = part
                 all_matches.append(m)
 
     unique_matches = []
     seen_rows = set()
+    seen_genotypes = set()
     for m in all_matches:
         row_key = tuple(sorted((k, str(v)) for k, v in m["row"].items() if v))
-        if row_key in seen_rows: continue
+        gkey = _normalize(_strip_md(m.get("matched_field") or ""))
+        if row_key in seen_rows or (gkey and gkey in seen_genotypes):
+            continue
         seen_rows.add(row_key)
+        if gkey:
+            seen_genotypes.add(gkey)
         unique_matches.append(m)
 
     base_info = {
@@ -907,6 +1888,21 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
         base_info["matches"] = display_matches
         base_info["matched_genotype"] = ", ".join(m["genotype"] for m in display_matches)
         base_info["full_row"] = display_matches[0]["full_row"]
+        matched_parts = {m.get("source_part") for m in display_matches}
+        unmatched = [part for part in parts if part not in matched_parts]
+        if unmatched:
+            base_info["unmatched_parts"] = unmatched
+        variants = []
+        for m in display_matches:
+            for name in _named_variants(m.get("source_part") or ""):
+                shown = name if name.startswith("rs") else name.upper()
+                if shown not in variants:
+                    variants.append(shown)
+        if variants:
+            base_info["matched_variants"] = variants
+        coverage = _mthfr_coverage_note(base_info)
+        if coverage:
+            base_info["coverage_note"] = coverage
     elif not has_table and has_any_data:
         # Ген без таблицы генотипов, но с ассоциациями/рекомендациями — УСЛОВНО ЗЕЛЁНЫЙ
         base_info["status"] = "matched_annotation_only"
@@ -926,8 +1922,35 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
         base_info["matched_genotype"] = None
         base_info["full_row"] = None
         base_info["note"] = "Генотип не удалось сопоставить с таблицей базы. Проверьте вручную."
+        if raw_name.upper() == "F5" and _f5_genotype_is_ambiguous(patient_gene.get("result", "")):
+            base_info["ambiguous_variant"] = True
+            base_info["note"] = (
+                "Генотип без идентификатора варианта неоднозначен: "
+                "буквы CT/TT не подтверждают rs6025 (Factor V Leiden)."
+            )
+        elif raw_name.upper() == "MTHFR" and _mthfr_genotype_is_ambiguous(patient_gene.get("result", "")):
+            base_info["ambiguous_variant"] = True
+            base_info["note"] = (
+                "Генотип без идентификатора варианта неоднозначен: "
+                "буквы не подтверждают C677T (rs1801133)."
+            )
+        elif (
+            raw_name.upper() == "MTHFR"
+            and _named_variants(patient_gene.get("result", ""))
+            and not _c677t_identity(patient_gene.get("result", ""))
+        ):
+            shown = ", ".join(
+                name if name.startswith("rs") else name.upper()
+                for name in _named_variants(patient_gene.get("result", ""))
+            )
+            base_info["note"] = (
+                f"Вариант {shown} не сопоставлен: отдельной таблицы генотипов для него нет. "
+                "Сочетанный фенотип не рассчитан."
+            )
+            base_info["coverage_note"] = base_info["note"]
 
-    return base_info
+    _filter_recommendations(base_info)
+    return _with_why(base_info, patient_gene, gene)
 
 # ============================================================
 #  Обработка файла

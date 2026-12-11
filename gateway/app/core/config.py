@@ -38,9 +38,9 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api"
     ENVIRONMENT: Literal["development", "staging", "production"] = "development"
 
-    # Connection strings usually embed credentials, so they are SecretStr
-    # to keep them out of repr()/logs. Use .get_secret_value() to read them.
-    DATABASE_URL: SecretStr = SecretStr("sqlite+aiosqlite:///./genomiq.db")
+    # The task database is GATEWAY_DATABASE_URL, resolved by src/dbconfig.py.
+    # This settings object does not read DATABASE_URL, so a knowledge-base URL
+    # in the environment cannot become the task store.
     REDIS_URL: SecretStr = SecretStr("redis://localhost:6379/0")
 
     USE_MOCK_AI: bool = True

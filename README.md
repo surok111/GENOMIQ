@@ -51,10 +51,136 @@ streamlit run app.py
 python run.py sync --genes SOD2             # обновить один ген из OMIM/ClinVar/ClinPGx
 python run.py sync                          # все гены базы знаний
 python run.py db-status
+python run.py clinvar-ingest --source path\to\variant_summary.txt.gz
+python run.py cpic-ingest
 python run.py backup                        # снимок SQLite + JSON
 python run.py backup --list
 python run.py backup --restore 20261101T083000Z
 ```
+
+## Review queue
+
+ClinVar and CPIC ingestion still write only their staging tables. When a staged record is inserted, updated, or removed, the same database transaction adds a row to `pending_changes`. Unchanged records are not queued. Approving a row records the reviewer and the time. It does not write `kb_groups`, `kb_genes`, `kb_sections`, `kb_genotypes`, `kb_pgx`, or `kb_recommendations`.
+
+The queue is created by `CREATE TABLE IF NOT EXISTS` inside the existing migration (`src/migrate_to_pg.py`) and again by ingestion. A knowledge-base reload drops and refills the `kb_*` tables and does not drop `pending_changes`. Apply it with:
+
+```
+python src/migrate_to_pg.py
+```
+
+Do not run that command just to create the queue: ingestion creates the table on the first queued change. Use the migration when you also want to reload the clinical tables from the JSON file.
+
+Risk scores are the sum of each matching category, once:
+
+| Change | Score |
+|---|---:|
+| Clinical classification from Benign or Likely benign to Pathogenic or Likely pathogenic | 50 |
+| Any other `clinical_significance` change | 50 |
+| Recommendation text | 40 |
+| Gene-drug relationship (`drugname`, `lookupkey`, `guidelinename`, CPIC gene fields) | 40 |
+| Evidence level or ClinVar review status | 30 |
+| Cross-source conflict | 30 |
+| Unrecognized field | 30 |
+| Metadata only (`formatting`, `spelling`, `source_retrieved_at`, `content_sha256`) | 5 |
+
+Metadata is not added when a clinical or unrecognized category also matches. An unrecognized change stays `pending`. Only a diff whose every field is on that metadata list, with a score below 10, is stored as `auto_accepted`. That status is not publication.
+
+`change_type = conflict` is always pending and adds 30. The ingesters do not yet compare ClinVar with CPIC: the two staging tables do not share a join key, so no cross-source conflict is inferred automatically.
+
+Review routes are on the gateway app and require `X-API-Key`. The key must be present in `REVIEWER_API_KEYS`, a JSON object of key to reviewer id, for example `{"replace-with-a-reviewer-key": "reviewer-name"}`. The reviewer id stored on the decision is the value from that map. Set `KNOWLEDGE_DATABASE_URL` to the knowledge-base PostgreSQL database. In development, if that setting is absent, ingestion, reports, and review use `DATABASE_URL` and say so. The gateway task database is separate and is not used for the queue. In production the two PostgreSQL databases must be different.
+
+```
+GET  /v1/review/queue?limit=50&offset=0
+GET  /v1/review/queue/{id}
+POST /v1/review/queue/{id}/approve
+POST /v1/review/queue/{id}/reject
+```
+
+`GET /v1/review/queue` returns pending rows, highest `risk_score` first. Approve and reject are refused with `409` when the row is already final, except when the same reviewer repeats the same decision. A missing id is `404`. A missing or unknown key is `401`.
+
+Local checks, from the project root with the virtualenv active:
+
+```
+python -m unittest discover -s tests -v
+python run.py clinvar-ingest --source tests/fixtures/clinvar_variant_summary_sample.tsv
+python run.py cpic-ingest
+```
+
+Knowledge-base schema changes use forward-only SQL migrations. The repository has no earlier migration history, so `0001_baseline` is the current schema and `0002_kb_version_snapshot_index` is the first incremental change. There is no `kb_snapshot` table: a snapshot is `kb_version.snapshot_version_id` plus rows in `kb_snapshot_entity`. Migrations do not load `data/parsed_knowledge_base_clean.json` and do not drop tables. `src/migrate_to_pg.py` remains a data load and still drops the six clinical tables; do not use it to upgrade an existing database.
+
+Fresh local database, from the project root:
+
+```
+python run.py kb-migrate
+python run.py kb-migrate --status
+```
+
+`kb-migrate` reads `KNOWLEDGE_DATABASE_URL`, or `DATABASE_URL` when that setting is absent and `GENOMIQ_ENV` is not production. `--status` prints the applied version and exits 1 when a packaged migration is still pending. A server deploy uses the same commands with `GENOMIQ_ENV=production` and an explicit `KNOWLEDGE_DATABASE_URL`. Pass `--url` only for a database other than the configured knowledge base. The gateway task database is not migrated by this command.
+
+Database tests read `TEST_DATABASE_URL` from the process environment or from that one line in `.env`. They do not read `DATABASE_URL`, and `KB_SNAPSHOT_TEST_DATABASE_URL` is ignored. If `TEST_DATABASE_URL` is missing, or names the same host, port, and database as `DATABASE_URL`, the integration test fails before it opens a connection. `localhost` and `127.0.0.1` are the same host. Application code uses `KNOWLEDGE_DATABASE_URL` for ingestion, reports, and review. `DATABASE_URL` is only a development fallback when the dedicated setting is absent. The gateway reads `GATEWAY_DATABASE_URL` and does not read `DATABASE_URL`. Tests do not use either application URL.
+
+These PowerShell commands create a disposable cluster and run the isolation checks against `genomiq_test` on port 55432. They do not run `src/migrate_to_pg.py`.
+
+```powershell
+$bin = "C:\Program Files\PostgreSQL\18\bin"
+$data = Join-Path $env:TEMP "genomiq-test-pg"
+& "$bin\initdb.exe" -D $data -U snapshot --auth=trust --encoding=UTF8 --locale=C
+& "$bin\pg_ctl.exe" -D $data -l (Join-Path $data "server.log") -o "-p 55432 -h 127.0.0.1" -w start
+& "$bin\createdb.exe" -h 127.0.0.1 -p 55432 -U snapshot genomiq_test
+$env:TEST_DATABASE_URL = "postgresql://snapshot@127.0.0.1:55432/genomiq_test"
+& .\.venv\Scripts\python.exe -m unittest tests.test_postgres_isolation -v
+& "$bin\pg_ctl.exe" -D $data stop -m fast
+```
+
+`tests.test_publication_atomicity` and `tests.test_snapshot_query` create their own version tables and require `public` to start without `kb_version`. Run them before the modules that initialize the shared schema. `tests.test_kb_version`, `tests.test_review_queue`, `tests.test_clinvar_ingest`, and `tests.test_cpic_ingest` call `tests.schema_fixture.initialize_test_database`, which executes `SCHEMA_SQL` and inserts one group, gene, section, and pharmacogenomic row. That helper does not load `data/parsed_knowledge_base_clean.json`.
+
+```powershell
+& .\.venv\Scripts\python.exe -m unittest tests.test_publication_atomicity tests.test_snapshot_query tests.test_schema_fixture tests.test_kb_version tests.test_review_queue tests.test_clinvar_ingest tests.test_cpic_ingest -v
+```
+
+The ingest commands queue changes. They do not publish them. The sample ClinVar command reads the local fixture and does not download NCBI.
+
+## Orchestration and versioning
+
+The live `kb_*` tables remain the current clinical store. Publication does not rewrite those rows. Each published version stores an immutable snapshot pointer, the approved source record, and an audit row. The current version is one row in `kb_current`.
+
+Approving `POST /v1/review/queue/{id}/approve` publishes inside the same transaction. If publication fails, the approval is rolled back and the change stays `pending`. `pending` and `rejected` changes are not published. A repeated approval by the same reviewer returns the existing version and does not publish again. A change queued against an older current version is rejected as stale.
+
+A source-only ClinVar or CPIC approval still creates a new logical knowledge-base version. The approved source payload is stored in `kb_published_record`. When that payload has no `kb_entity` operation, the new version reuses the parent `snapshot_version_id` and does not copy snapshot rows. It does not change `kb_groups`, `kb_genes`, `kb_sections`, `kb_genotypes`, `kb_pgx`, or `kb_recommendations`. A new clinical snapshot is created only when the approved payload contains a valid `kb_entity` operation: `insert`, `update`, or `delete` of one group, gene, section, genotype, pharmacogenomic row, or recommendation.
+
+`POST /v1/knowledge_base/rollback/{version_id}` requires the same reviewer API key. It creates a new version whose snapshot and published records match the selected version. Older versions stay in the database.
+
+Reports record `knowledge_base_version_id` and `generated_at`. Without `--kb-version`, report generation still reads the live knowledge base. With `--kb-version`, the report uses that snapshot only.
+
+```
+python run.py report samples\test_report.txt --kb-version <version-id>
+python run.py orchestrate
+```
+
+`python run.py orchestrate` is the scheduler and the worker. It stays in the foreground and serves `clinvar-tuesday` (`0 2 * * 2`) and `cpic-daily` (`0 3 * * *`) with timezone `UTC`. The flows call the existing ingest functions and do not approve or publish. A deployment row in the local Prefect database does not mean a schedule is running. Runs created by tests have no deployment id.
+
+On Windows, from `C:\CParsing-Gen`:
+
+```powershell
+& .\.venv\Scripts\python.exe run.py orchestrate --check
+& .\.venv\Scripts\python.exe run.py orchestrate
+```
+
+`--check` prints the schedules and does not start them. Leave the `orchestrate` window open. Stop it with Ctrl+C. Restart by stopping that process and running the same command again. While it is running, the process log should show both schedules, and `prefect deployment ls` should list `clinvar-tuesday` and `cpic-daily`. A served run is one whose deployment id is set. Do not treat `--check` or an old database row as a health check.
+
+Failure notifications log `flow` and `error_class` only. To also POST `{"flow","error_class"}`, set `ORCHESTRATION_FAILURE_WEBHOOK_URL` to an `https://` endpoint you control before starting `orchestrate`. An empty or non-HTTP value stays log-only and does not stop the flow. This repository does not name the person who answers that endpoint.
+
+`pg-backup` and `pg-restore` use `pg_dump` and `pg_restore` in custom format for the PostgreSQL knowledge database. The URL is an explicit argument. These commands do not read `DATABASE_URL`. Restore drops and recreates objects in the target database and refuses to run without `--force`. The target database must already exist. `python run.py backup` remains the SQLite and JSON snapshot.
+
+```powershell
+$bin = "C:\Program Files\PostgreSQL\18\bin"
+$dump = Join-Path $env:TEMP "genomiq-kb.dump"
+& .\.venv\Scripts\python.exe run.py pg-backup --url "postgresql://snapshot@127.0.0.1:55432/genomiq_test" --output $dump
+& "$bin\createdb.exe" -h 127.0.0.1 -p 55432 -U snapshot genomiq_restore
+& .\.venv\Scripts\python.exe run.py pg-restore --url "postgresql://snapshot@127.0.0.1:55432/genomiq_restore" --input $dump --force
+```
+
+Create the version tables by running an ingest or an approval. `python src/migrate_to_pg.py` also creates them. That command reloads the clinical tables from JSON; it does not drop `kb_version`. The first publication copies the live tables into a baseline snapshot once.
 
 Живая БД хранится в `data/genedb/genes.sqlite`. Перед каждым `sync` автоматически создаётся бэкап в `data/backups/`.
 
@@ -66,7 +192,7 @@ OMIM: при наличии `OMIM_API_KEY` (https://omim.org/api) использ
 
 Код из `genomiq-api-gateway` лежит в `gateway/`. Это приём запросов от лабораторной системы: `POST /v1/genomic-interpretations` ставит задачу в Redis, воркер пишет статус в БД. Веб-интерпретатор (`app.py`, `run.py`) остаётся отдельной точкой входа. Воркер вызывает `MockAIService` при `USE_MOCK_AI=true` (MTHFR C677T по подстрокам CT/TT/CC в `raw_data`). Для демо используйте `"raw_data": "rs1801133:CT"`. Подключение к `src/interpreter.py` — следующий шаг.
 
-По умолчанию БД — SQLite (`gateway/genomiq.db`); Redis нужен для очереди и rate limiting. Postgres — через `docker compose` и `DATABASE_URL` в `.env`. Полная памятка по файлам, запуску и вехам: [docs/GENOMIQ_GATEWAY_GUIDE.md](docs/GENOMIQ_GATEWAY_GUIDE.md).
+По умолчанию база задач — SQLite (`gateway/genomiq.db`); Redis нужен для очереди и rate limiting. Для PostgreSQL задайте `GATEWAY_DATABASE_URL`. Это не `DATABASE_URL` и не база знаний. Полная памятка по файлам, запуску и вехам: [docs/GENOMIQ_GATEWAY_GUIDE.md](docs/GENOMIQ_GATEWAY_GUIDE.md).
 
 ```
 cd gateway

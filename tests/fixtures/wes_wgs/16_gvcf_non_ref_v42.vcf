@@ -1,0 +1,7 @@
+##fileformat=VCFv4.2
+##reference=GRCh38
+##contig=<ID=chr1,length=248956422,assembly=GRCh38>
+##ALT=<ID=NON_REF,Description="Non-reference">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	SAMPLE1
+chr1	170000	.	A	<NON_REF>	50	PASS	END=180000	GT	0/0

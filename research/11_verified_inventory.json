@@ -1,0 +1,2001 @@
+{
+ "generated": "2026-11-23",
+ "source": "data/parsed_knowledge_base_clean.json and data/group*.txt",
+ "note": "Read-only inventory. Not a clinical knowledge base.",
+ "counts": {
+  "source_files": 12,
+  "parser_groups": 12,
+  "gene_records": 44,
+  "sections": 176
+ },
+ "source_files": [
+  {
+   "file": "group1_detox.txt",
+   "bytes": 101120,
+   "sha256": "0a2c7634beacd1cfe0545a85839f71d9f87a5178b620b7c5fd0ccafca864573c"
+  },
+  {
+   "file": "group2_immune.txt",
+   "bytes": 184375,
+   "sha256": "bc48c41a7269cc415dc3df09d327ba9bcc1addda231aefcc62cb2baafe7d66bd"
+  },
+  {
+   "file": "group3_vitamins.txt",
+   "bytes": 94063,
+   "sha256": "178cf0312427ea9213cccb081e13fafd9b0e7e9172c3a2a2a9b8d968f59a8a26"
+  },
+  {
+   "file": "group4_lipids.txt",
+   "bytes": 26464,
+   "sha256": "91b7c640244f3ad81b9592d286b954ba28a6cd96007b81a02fe751806a28a145"
+  },
+  {
+   "file": "group5_pharmaco.txt",
+   "bytes": 20309,
+   "sha256": "e2db52a26e06984c2f971d5383b2e47a101f3f9fe3045e632491e149ffb6e799"
+  },
+  {
+   "file": "group6_nutrigen.txt",
+   "bytes": 15568,
+   "sha256": "7c1105a7c70751813cbb5172c097500d3335f80c1d4d127a824398a576e5060e"
+  },
+  {
+   "file": "group7_folate.txt",
+   "bytes": 14908,
+   "sha256": "2f699f93c89aa5fb48ab9fab40611cc2b9b51cc08641ffa4601a1b6f5e4560c2"
+  },
+  {
+   "file": "group8_onco.txt",
+   "bytes": 26708,
+   "sha256": "b9b622d33865f1eb2ceefe01e8d143964beafdb39ac08f93157659dbe5f9a277"
+  },
+  {
+   "file": "group9_DPYD.txt",
+   "bytes": 13496,
+   "sha256": "55a3a373d3d95dc4fcb3fb56fc05622cd23556e0e399354aac073f7cd65fdbdc"
+  },
+  {
+   "file": "group9_HLA-B.txt",
+   "bytes": 8240,
+   "sha256": "1cff662284556a38a9120c33332f15fac9cd480575a379de2544a4818b569097"
+  },
+  {
+   "file": "group9_TPMT.txt",
+   "bytes": 7870,
+   "sha256": "9c90d0db6eb3638169212f38351e1c9f0dddd3d806d15a262afe6a810495ba0c"
+  },
+  {
+   "file": "group9_VKORC1.txt",
+   "bytes": 8116,
+   "sha256": "7f69c08c0f09507e1d9a1eeb481108ce30cb53ee8d98eae65dfb94e6787693d1"
+  }
+ ],
+ "artifacts": {
+  "parsed_knowledge_base_clean.json": "7b0048305d36cb0e7261afbcd290d7585d94d2fb56e4f1a2f88adcaf5dfeaf4f",
+  "parsed_knowledge_base.json": "d613170879c402a9ac2240bde692b3faf6384e7077762845407f47c8b9cb87fd"
+ },
+ "groups": [
+  {
+   "group": "Группа 1: Детоксикация и антиоксидантная защита",
+   "file": "group1_detox.txt",
+   "genes": [
+    {
+     "record": "SOD2 — Superoxide Dismutase 2 (Mitochondrial)",
+     "symbol": "SOD2",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Варианты SOD2",
+       "genotype_rows": 2,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 954
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика SOD2",
+       "genotype_rows": 0,
+       "pgx_rows": 27,
+       "bullets": 0,
+       "text_chars": 805
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации SOD2",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 24,
+       "text_chars": 977
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов SOD2 (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 5,
+     "pgx_rows": 27,
+     "bullets": 24
+    },
+    {
+     "record": "CAT — Catalase",
+     "symbol": "CAT",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Варианты CAT",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 662
+      },
+      {
+       "code": "2.3",
+       "title": "Фармакогенетика CAT",
+       "genotype_rows": 0,
+       "pgx_rows": 9,
+       "bullets": 0,
+       "text_chars": 748
+      },
+      {
+       "code": "2.4",
+       "title": "Рекомендации CAT",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 23,
+       "text_chars": 856
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов CAT (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 6,
+     "pgx_rows": 9,
+     "bullets": 23
+    },
+    {
+     "record": "GPX1 — Glutathione Peroxidase 1",
+     "symbol": "GPX1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.2",
+       "title": "Варианты GPX1",
+       "genotype_rows": 1,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 608
+      },
+      {
+       "code": "3.3",
+       "title": "Фармакогенетика GPX1",
+       "genotype_rows": 0,
+       "pgx_rows": 2,
+       "bullets": 0,
+       "text_chars": 738
+      },
+      {
+       "code": "3.4",
+       "title": "Рекомендации GPX1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 15,
+       "text_chars": 738
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов GPX1 (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 4,
+     "pgx_rows": 2,
+     "bullets": 15
+    },
+    {
+     "record": "NQO1 — NAD(P)H Quinone Dehydrogenase 1",
+     "symbol": "NQO1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Варианты NQO1",
+       "genotype_rows": 1,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 694
+      },
+      {
+       "code": "4.3",
+       "title": "Фармакогенетика NQO1",
+       "genotype_rows": 0,
+       "pgx_rows": 50,
+       "bullets": 0,
+       "text_chars": 971
+      },
+      {
+       "code": "4.4",
+       "title": "Рекомендации NQO1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 19,
+       "text_chars": 1146
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов NQO1 (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов NQO1 (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 7,
+     "pgx_rows": 50,
+     "bullets": 19
+    }
+   ]
+  },
+  {
+   "group": "Группа 2: Иммунная система и воспаление",
+   "file": "group2_immune.txt",
+   "genes": [
+    {
+     "record": "IL6 — Interleukin 6",
+     "symbol": "IL6",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Варианты IL6",
+       "genotype_rows": 2,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 881
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика IL6",
+       "genotype_rows": 0,
+       "pgx_rows": 40,
+       "bullets": 0,
+       "text_chars": 1092
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации IL6",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 33,
+       "text_chars": 816
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов IL6 (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 5,
+     "pgx_rows": 40,
+     "bullets": 33
+    },
+    {
+     "record": "TNF — Tumor Necrosis Factor",
+     "symbol": "TNF",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Варианты TNF",
+       "genotype_rows": 7,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 134
+      },
+      {
+       "code": "2.3",
+       "title": "Фармакогенетика TNF",
+       "genotype_rows": 0,
+       "pgx_rows": 115,
+       "bullets": 0,
+       "text_chars": 882
+      },
+      {
+       "code": "2.4",
+       "title": "Рекомендации TNF",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 25,
+       "text_chars": 1360
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов TNF (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 10,
+     "pgx_rows": 115,
+     "bullets": 25
+    },
+    {
+     "record": "HLA-DRB1 — Major Histocompatibility Complex, Class II, DR Beta 1",
+     "symbol": "HLA-DRB1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Варианты HLA-DRB1",
+       "genotype_rows": 2,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 134
+      },
+      {
+       "code": "4.3",
+       "title": "Фармакогенетика HLA-DRB1",
+       "genotype_rows": 0,
+       "pgx_rows": 125,
+       "bullets": 0,
+       "text_chars": 1451
+      },
+      {
+       "code": "4.4",
+       "title": "Рекомендации HLA-DRB1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 42,
+       "text_chars": 2118
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов HLA-DRB1 (дополнение)",
+       "genotype_rows": 2,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 4,
+     "pgx_rows": 125,
+     "bullets": 42
+    },
+    {
+     "record": "NLRP3 — NLR Family Pyrin Domain Containing 3",
+     "symbol": "NLRP3",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "5.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.2",
+       "title": "Варианты NLRP3",
+       "genotype_rows": 12,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 1425
+      },
+      {
+       "code": "5.3",
+       "title": "Фармакогенетика NLRP3",
+       "genotype_rows": 0,
+       "pgx_rows": 5,
+       "bullets": 0,
+       "text_chars": 818
+      },
+      {
+       "code": "5.4",
+       "title": "Рекомендации NLRP3",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 41,
+       "text_chars": 1928
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов NLRP3 (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 15,
+     "pgx_rows": 5,
+     "bullets": 41
+    },
+    {
+     "record": "CRP — C-Reactive Protein",
+     "symbol": "CRP",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.2",
+       "title": "Варианты CRP",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 548
+      },
+      {
+       "code": "3.3",
+       "title": "Фармакогенетика CRP",
+       "genotype_rows": 0,
+       "pgx_rows": 14,
+       "bullets": 0,
+       "text_chars": 923
+      },
+      {
+       "code": "3.4",
+       "title": "Рекомендации CRP",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 29,
+       "text_chars": 699
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов CRP (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 14,
+     "bullets": 29
+    }
+   ]
+  },
+  {
+   "group": "Группа 3: Метаболизм витаминов и микроэлементов",
+   "file": "group3_vitamins.txt",
+   "genes": [
+    {
+     "record": "MTHFD1 — Methylenetetrahydrofolate Dehydrogenase 1",
+     "symbol": "MTHFD1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Генотипы MTHFD1 R653Q (rs2236225)",
+       "genotype_rows": 2,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика MTHFD1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации MTHFD1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 9,
+       "text_chars": 180
+      }
+     ],
+     "genotype_rows": 2,
+     "pgx_rows": 0,
+     "bullets": 9
+    },
+    {
+     "record": "VDR — Vitamin D Receptor",
+     "symbol": "VDR",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Варианты VDR",
+       "genotype_rows": 15,
+       "pgx_rows": 0,
+       "bullets": 7,
+       "text_chars": 161
+      },
+      {
+       "code": "2.3",
+       "title": "Фармакогенетика VDR",
+       "genotype_rows": 0,
+       "pgx_rows": 63,
+       "bullets": 15,
+       "text_chars": 660
+      },
+      {
+       "code": "2.4",
+       "title": "Рекомендации VDR",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 13,
+       "text_chars": 283
+      }
+     ],
+     "genotype_rows": 15,
+     "pgx_rows": 63,
+     "bullets": 35
+    },
+    {
+     "record": "GC — Group-Specific Component (Vitamin D Binding Protein)",
+     "symbol": "GC",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 181
+      },
+      {
+       "code": "3.2",
+       "title": "Варианты GC",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 8,
+       "text_chars": 684
+      },
+      {
+       "code": "3.3",
+       "title": "Фармакогенетика GC",
+       "genotype_rows": 0,
+       "pgx_rows": 4,
+       "bullets": 0,
+       "text_chars": 644
+      },
+      {
+       "code": "3.4",
+       "title": "Рекомендации GC",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 17,
+       "text_chars": 459
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 4,
+     "bullets": 25
+    },
+    {
+     "record": "HFE — Homeostatic Iron Regulator",
+     "symbol": "HFE",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Варианты HFE",
+       "genotype_rows": 11,
+       "pgx_rows": 0,
+       "bullets": 8,
+       "text_chars": 169
+      },
+      {
+       "code": "4.3",
+       "title": "Фармакогенетика HFE",
+       "genotype_rows": 0,
+       "pgx_rows": 9,
+       "bullets": 0,
+       "text_chars": 691
+      },
+      {
+       "code": "4.4",
+       "title": "Рекомендации HFE",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 36,
+       "text_chars": 679
+      }
+     ],
+     "genotype_rows": 11,
+     "pgx_rows": 9,
+     "bullets": 44
+    },
+    {
+     "record": "FUT2 — Fucosyltransferase 2 (H Blood Group)",
+     "symbol": "FUT2",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "5.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.2",
+       "title": "Варианты FUT2",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 8,
+       "text_chars": 726
+      },
+      {
+       "code": "5.3",
+       "title": "Фармакогенетика FUT2",
+       "genotype_rows": 0,
+       "pgx_rows": 2,
+       "bullets": 0,
+       "text_chars": 559
+      },
+      {
+       "code": "5.4",
+       "title": "Рекомендации FUT2",
+       "genotype_rows": 24,
+       "pgx_rows": 0,
+       "bullets": 25,
+       "text_chars": 1143
+      }
+     ],
+     "genotype_rows": 27,
+     "pgx_rows": 2,
+     "bullets": 33
+    }
+   ]
+  },
+  {
+   "group": "Группа 4: Липидный обмен и сердечно-сосудистый риск",
+   "file": "group4_lipids.txt",
+   "genes": [
+    {
+     "record": "APOE — Apolipoprotein E. Изоформы E2/E3/E4",
+     "symbol": "APOE",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Изоформы APOE",
+       "genotype_rows": 5,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика APOE",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации APOE",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 9,
+       "text_chars": 112
+      }
+     ],
+     "genotype_rows": 5,
+     "pgx_rows": 0,
+     "bullets": 9
+    },
+    {
+     "record": "F2 — Coagulation Factor II (Prothrombin). Вариант G20210A (rs1799963)",
+     "symbol": "F2",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Генотипы F2 G20210A",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.3",
+       "title": "Фармакогенетика F2",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.4",
+       "title": "Drug Label Annotations (FDA/EMA/HCSC)",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.5",
+       "title": "Рекомендации F2",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 9,
+       "text_chars": 107
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 9
+    },
+    {
+     "record": "F5 — Coagulation Factor V. Вариант Лейден (rs6025)",
+     "symbol": "F5",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.2",
+       "title": "Генотипы F5 Лейден",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.3",
+       "title": "Фармакогенетика F5",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.4",
+       "title": "Drug Label Annotations (FDA/EMA/HCSC)",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.5",
+       "title": "Рекомендации F5",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 10,
+       "text_chars": 76
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 10
+    },
+    {
+     "record": "LPL — Lipoprotein Lipase. Вариант S447X (rs328)",
+     "symbol": "LPL",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Генотипы LPL S447X (rs328)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.3",
+       "title": "Патогенные варианты LPL",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.4",
+       "title": "Фармакогенетика LPL",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.5",
+       "title": "Drug Label Annotations",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.6",
+       "title": "Рекомендации LPL",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 10,
+       "text_chars": 122
+      }
+     ],
+     "genotype_rows": 6,
+     "pgx_rows": 0,
+     "bullets": 10
+    },
+    {
+     "record": "PCSK9 — Proprotein Convertase Subtilisin/Kexin Type 9. Вариант R46L (rs11591147)",
+     "symbol": "PCSK9",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "5.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.2",
+       "title": "Генотипы PCSK9 R46L (rs11591147)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.3",
+       "title": "Патогенные варианты PCSK9 (Gain-of-Function)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.4",
+       "title": "Фармакогенетика PCSK9",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.5",
+       "title": "Drug Label Annotations",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.6",
+       "title": "Рекомендации PCSK9",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 8,
+       "text_chars": 112
+      }
+     ],
+     "genotype_rows": 6,
+     "pgx_rows": 0,
+     "bullets": 8
+    }
+   ]
+  },
+  {
+   "group": "Группа 5: Фармакогенетика и метаболизм лекарств",
+   "file": "group5_pharmaco.txt",
+   "genes": [
+    {
+     "record": "CYP2C9 — Метаболизм варфарина и НПВС",
+     "symbol": "CYP2C9",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Генотипы и фенотипы",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 3,
+       "text_chars": 0
+      },
+      {
+       "code": "1.3",
+       "title": "Таблица генотипов CYP2C9",
+       "genotype_rows": 15,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 136
+      }
+     ],
+     "genotype_rows": 15,
+     "pgx_rows": 0,
+     "bullets": 3
+    },
+    {
+     "record": "CYP2C19 — Клопидогрел и ИПП",
+     "symbol": "CYP2C19",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Клиническое значение",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 6,
+       "text_chars": 0
+      },
+      {
+       "code": "2.3",
+       "title": "Таблица генотипов CYP2C19",
+       "genotype_rows": 16,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 136
+      }
+     ],
+     "genotype_rows": 16,
+     "pgx_rows": 0,
+     "bullets": 6
+    },
+    {
+     "record": "CYP2D6 — «Золотой стандарт» фармакогенетики",
+     "symbol": "CYP2D6",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 93
+      },
+      {
+       "code": "3.2",
+       "title": "Субстраты и влияние генотипа",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.3",
+       "title": "Таблица генотипов CYP2D6",
+       "genotype_rows": 28,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 136
+      }
+     ],
+     "genotype_rows": 28,
+     "pgx_rows": 0,
+     "bullets": 0
+    },
+    {
+     "record": "CYP1A2 — Кофеин и психотропные средства",
+     "symbol": "CYP1A2",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Генотипы",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 0
+      },
+      {
+       "code": "4.3",
+       "title": "Таблица генотипов CYP1A2 (rs762551)",
+       "genotype_rows": 11,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 172
+      }
+     ],
+     "genotype_rows": 11,
+     "pgx_rows": 0,
+     "bullets": 2
+    },
+    {
+     "record": "SLCO1B1 — Транспорт статинов",
+     "symbol": "SLCO1B1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "5.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.2",
+       "title": "Риск миопатии",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 4,
+       "text_chars": 0
+      },
+      {
+       "code": "5.3",
+       "title": "Таблица генотипов SLCO1B1 (rs4149056)",
+       "genotype_rows": 13,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 142
+      }
+     ],
+     "genotype_rows": 13,
+     "pgx_rows": 0,
+     "bullets": 4
+    }
+   ]
+  },
+  {
+   "group": "Группа 6: Нутригенетика и спорт",
+   "file": "group6_nutrigen.txt",
+   "genes": [
+    {
+     "record": "ACTN3 — Alpha-Actinin-3. Вариант R577X (rs1815739)",
+     "symbol": "ACTN3",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Генотипы ACTN3 R577X",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.3",
+       "title": "Ассоциации и рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 4,
+       "text_chars": 30
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 4
+    },
+    {
+     "record": "MCM6 / LCT — Переносимость лактозы. Вариант -13910C>T (rs4988235)",
+     "symbol": "MCM6",
+     "aliases": [
+      "LCT"
+     ],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Генотипы MCM6 (-13910C>T)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.3",
+       "title": "Ассоциации и рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 13
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 2
+    },
+    {
+     "record": "COMT — Catechol-O-Methyltransferase. Вариант Val158Met (rs4680)",
+     "symbol": "COMT",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.2",
+       "title": "Генотипы COMT Val158Met",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.3",
+       "title": "Ассоциации и рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 2
+    },
+    {
+     "record": "FTO — Fat Mass and Obesity-Associated. Вариант rs9939609",
+     "symbol": "FTO",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Генотипы FTO rs9939609",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.3",
+       "title": "Рекомендации FTO",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 21
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 2
+    },
+    {
+     "record": "PPARG — Чувствительность к инсулину. Вариант Pro12Ala (rs1801282)",
+     "symbol": "PPARG",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "5.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.2",
+       "title": "Генотипы PPARG Pro12Ala",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.3",
+       "title": "Рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 2
+    }
+   ]
+  },
+  {
+   "group": "Группа 7: Метаболизм фолатов и метиониновый цикл",
+   "file": "group7_folate.txt",
+   "genes": [
+    {
+     "record": "MTHFR — Methylenetetrahydrofolate Reductase",
+     "symbol": "MTHFR",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Генотипы MTHFR (на примере ключевого варианта C677T)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 155
+      },
+      {
+       "code": "1.3",
+       "title": "Рекомендации MTHFR",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 4,
+       "text_chars": 24
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 4
+    },
+    {
+     "record": "MTR — Methionine Synthase. Вариант A2756G (rs1805087)",
+     "symbol": "MTR",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Генотипы MTR A2756G",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.3",
+       "title": "Рекомендации MTR",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 1,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 1
+    },
+    {
+     "record": "MTRR — Methionine Synthase Reductase. Вариант A66G (rs1801394)",
+     "symbol": "MTRR",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.2",
+       "title": "Генотипы MTRR A66G",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 0
+    },
+    {
+     "record": "AHCY — Adenosylhomocysteinase. Вариант Y328C",
+     "symbol": "AHCY",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Клиническое значение",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 407
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов AHCY (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 0
+    },
+    {
+     "record": "CBS — Cystathionine Beta-Synthase. Варианты 844ins68 / T833C",
+     "symbol": "CBS",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "5.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.2",
+       "title": "Генотипы и ассоциации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 0
+      },
+      {
+       "code": "supp",
+       "title": "Таблица генотипов CBS (дополнение)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 2
+    }
+   ]
+  },
+  {
+   "group": "Группа 8: Онкогенетика и метаболизм канцерогенов",
+   "file": "group8_onco.txt",
+   "genes": [
+    {
+     "record": "CYP1A1 — Cytochrome P450 Family 1 Subfamily A Member 1",
+     "symbol": "CYP1A1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Генотипы и гаплотипы CYP1A1",
+       "genotype_rows": 4,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика CYP1A1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации CYP1A1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 11,
+       "text_chars": 109
+      }
+     ],
+     "genotype_rows": 4,
+     "pgx_rows": 0,
+     "bullets": 11
+    },
+    {
+     "record": "NAT2 — N-ацетилтрансфераза 2. Медленный / быстрый ацетилятор",
+     "symbol": "NAT2",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "2.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.2",
+       "title": "Генотипы NAT2",
+       "genotype_rows": 4,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "2.3",
+       "title": "Рекомендации NAT2",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 6,
+       "text_chars": 82
+      }
+     ],
+     "genotype_rows": 4,
+     "pgx_rows": 0,
+     "bullets": 6
+    },
+    {
+     "record": "GSTP1 — Glutathione S-Transferase Pi 1. Вариант Ile105Val (rs1695)",
+     "symbol": "GSTP1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "3.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.2",
+       "title": "Генотипы GSTP1 Ile105Val",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.3",
+       "title": "Фармакогенетика GSTP1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "3.4",
+       "title": "Рекомендации GSTP1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 8,
+       "text_chars": 94
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 8
+    },
+    {
+     "record": "GSTM1 — Glutathione S-Transferase Mu 1. Делеция гена (null)",
+     "symbol": "GSTM1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "4.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.2",
+       "title": "Генотипы и фенотипы GSTM1",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.3",
+       "title": "Фармакогенетика GSTM1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "4.4",
+       "title": "Рекомендации GSTM1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 7,
+       "text_chars": 92
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 7
+    },
+    {
+     "record": "GSTT1 — Glutathione S-Transferase Theta 1. Делеция гена (null)",
+     "symbol": "GSTT1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "5.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.2",
+       "title": "Генотипы и фенотипы GSTT1",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.3",
+       "title": "Фармакогенетика GSTT1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "5.4",
+       "title": "Рекомендации GSTT1",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 8,
+       "text_chars": 107
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 0,
+     "bullets": 8
+    },
+    {
+     "record": "TP53 — Tumor Protein P53. Вариант Pro72Arg (rs1042522)",
+     "symbol": "TP53",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "6.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "6.2",
+       "title": "Генотипы TP53 Pro72Arg (rs1042522)",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "6.3",
+       "title": "Патогенные варианты TP53 (горячие точки)",
+       "genotype_rows": 4,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "6.4",
+       "title": "Фармакогенетика TP53",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 0,
+       "text_chars": 0
+      },
+      {
+       "code": "6.5",
+       "title": "Рекомендации TP53",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 12,
+       "text_chars": 110
+      }
+     ],
+     "genotype_rows": 7,
+     "pgx_rows": 0,
+     "bullets": 12
+    }
+   ]
+  },
+  {
+   "group": "Группа 9: DPYD - Dihydropyrimidine dehydrogenase",
+   "file": "group9_DPYD.txt",
+   "genes": [
+    {
+     "record": "DPYD — Dihydropyrimidine dehydrogenase",
+     "symbol": "DPYD",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 88
+      },
+      {
+       "code": "1.2",
+       "title": "Варианты",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 15,
+       "text_chars": 592
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика",
+       "genotype_rows": 0,
+       "pgx_rows": 13,
+       "bullets": 0,
+       "text_chars": 588
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 5,
+       "text_chars": 428
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 13,
+     "bullets": 22
+    }
+   ]
+  },
+  {
+   "group": "Группа 9: HLA-B - Major histocompatibility complex, class I, B",
+   "file": "group9_HLA-B.txt",
+   "genes": [
+    {
+     "record": "HLA-B — Major histocompatibility complex, class I, B",
+     "symbol": "HLA-B",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Варианты",
+       "genotype_rows": 4,
+       "pgx_rows": 0,
+       "bullets": 1,
+       "text_chars": 585
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика",
+       "genotype_rows": 0,
+       "pgx_rows": 4,
+       "bullets": 0,
+       "text_chars": 299
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 5,
+       "text_chars": 339
+      }
+     ],
+     "genotype_rows": 4,
+     "pgx_rows": 4,
+     "bullets": 8
+    }
+   ]
+  },
+  {
+   "group": "Группа 9: TPMT - Thiopurine S-methyltransferase",
+   "file": "group9_TPMT.txt",
+   "genes": [
+    {
+     "record": "TPMT — Thiopurine S-methyltransferase",
+     "symbol": "TPMT",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Варианты",
+       "genotype_rows": 4,
+       "pgx_rows": 0,
+       "bullets": 5,
+       "text_chars": 569
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика",
+       "genotype_rows": 0,
+       "pgx_rows": 7,
+       "bullets": 0,
+       "text_chars": 161
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 6,
+       "text_chars": 319
+      }
+     ],
+     "genotype_rows": 4,
+     "pgx_rows": 7,
+     "bullets": 13
+    }
+   ]
+  },
+  {
+   "group": "Группа 9: VKORC1 - Vitamin K epoxide reductase complex subunit 1",
+   "file": "group9_VKORC1.txt",
+   "genes": [
+    {
+     "record": "VKORC1 — Vitamin K epoxide reductase complex subunit 1",
+     "symbol": "VKORC1",
+     "aliases": [],
+     "sections": [
+      {
+       "code": "1.1",
+       "title": "Общая информация",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 2,
+       "text_chars": 0
+      },
+      {
+       "code": "1.2",
+       "title": "Варианты",
+       "genotype_rows": 3,
+       "pgx_rows": 0,
+       "bullets": 4,
+       "text_chars": 661
+      },
+      {
+       "code": "1.3",
+       "title": "Фармакогенетика",
+       "genotype_rows": 0,
+       "pgx_rows": 8,
+       "bullets": 0,
+       "text_chars": 139
+      },
+      {
+       "code": "1.4",
+       "title": "Рекомендации",
+       "genotype_rows": 0,
+       "pgx_rows": 0,
+       "bullets": 5,
+       "text_chars": 281
+      }
+     ],
+     "genotype_rows": 3,
+     "pgx_rows": 8,
+     "bullets": 11
+    }
+   ]
+  }
+ ]
+}

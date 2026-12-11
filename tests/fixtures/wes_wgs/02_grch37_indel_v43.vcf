@@ -1,0 +1,6 @@
+##fileformat=VCFv4.3
+##reference=GRCh37
+##contig=<ID=1,length=249250621,assembly=GRCh37>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	SAMPLE1
+1	200000	.	AT	A	50	PASS	.	GT	0/1

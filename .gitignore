@@ -9,4 +9,8 @@ data/genedb/*.sqlite
 data/genedb/*.sqlite-*
 data/backups/*
 !data/backups/.gitkeep
+data/clinvar/
 gateway/*.db
+.tmp-tim56-review/
+reports/test_report_live.html
+reports/test_report_live.json

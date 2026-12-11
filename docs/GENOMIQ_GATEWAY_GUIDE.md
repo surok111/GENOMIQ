@@ -33,11 +33,11 @@ The old standalone project `C:\genomiq-api-gateway` is **not** the source of tru
 |------|----------------|
 | `app/main.py` | FastAPI app, lifespan (DB + Redis + **worker**), CORS, rate limit middleware |
 | `app/api/endpoints.py` | `POST /v1/genomic-interpretations`, `GET /v1/status/{task_id}`, `/health` |
-| `app/core/config.py` | Settings: `DATABASE_URL`, `REDIS_URL`, `USE_MOCK_AI`, `RATE_LIMITS` |
+| `app/core/config.py` | Settings: `REDIS_URL`, `USE_MOCK_AI`, `RATE_LIMITS`. The task database is `GATEWAY_DATABASE_URL` from `src/dbconfig.py`, not `DATABASE_URL`. |
 | `app/core/rate_limiter.py` | Per–API-key token bucket (`X-API-Key`, `X-RateLimit-*`) |
 | `app/core/redis_client.py` | Redis client + queue names (`genomic_queue`, `dead_letter_queue`) |
 | `app/db/models.py` | `TaskRecord` (status, attempts, `result` JSON — no PHI in columns except result when done) |
-| `app/db/session.py` | Async SQLAlchemy engine (SQLite locally, Postgres if you set `DATABASE_URL`) |
+| `app/db/session.py` | Async SQLAlchemy engine (SQLite locally, Postgres when `GATEWAY_DATABASE_URL` is set) |
 | `app/workers/task_worker.py` | Consumes queue → mock AI → **FHIR Bundle** → saves to DB |
 | `app/services/mock_ai_service.py` | MTHFR C677T mock (substring match `CT` / `TT` / `CC` in `raw_data`) |
 | `app/services/dependencies.py` | `get_ai_service()` — mock vs real (real not implemented) |
@@ -98,7 +98,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 **If startup still hits Postgres:** check `gateway/.env` — remove or override:
 
 ```env
-DATABASE_URL=sqlite+aiosqlite:///./genomiq.db
+# Task database. Do not set this to the knowledge-base URL.
+# GATEWAY_DATABASE_URL=sqlite+aiosqlite:///./genomiq.db
 REDIS_URL=redis://localhost:6379/0
 USE_MOCK_AI=true
 ```
@@ -199,7 +200,7 @@ git log origin/main..HEAD --oneline
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| `Connection refused` port 5432 | Old Postgres `DATABASE_URL` | Use SQLite default or fix `.env` |
+| `Connection refused` port 5432 | `GATEWAY_DATABASE_URL` points at a stopped PostgreSQL server | Use the SQLite default or fix `GATEWAY_DATABASE_URL` |
 | Redis / queue 503 | Redis not running | Start Memurai / Redis on 6379 |
 | Task `failed`, attempt 1 | Unknown `raw_data` | Use `CT` / `TT` / `CC` in string |
 | Tests fail on import `fhir` | Deps not installed | `pip install -r gateway/requirements.txt` |
