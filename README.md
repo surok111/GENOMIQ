@@ -58,6 +58,34 @@ python run.py backup --list
 python run.py backup --restore 20261101T083000Z
 ```
 
+Команды выше включают активацию venv в Windows (`venv\Scripts\activate`). На macOS и Linux интерпретатор лежит в `.venv/bin/python`.
+
+## macOS и PyCharm
+
+Нужен Python 3.11 или новее. Для этого репозитория подходит 3.12: у `numpy==2.4.2` и `pandas==3.0.0` нет колёс для 3.10 и старше. Системный Python macOS сюда не ставится.
+
+Из корня репозитория:
+
+```bash
+bash scripts/setup-macos.sh
+cp .env.example .env
+```
+
+Скрипт создаёт `.venv` и ставит зависимости корня и `gateway/` в один интерпретатор. В PyCharm: Open — папка GENOMIQ, не `src` и не `gateway`. Settings → Project → Python Interpreter → Add Interpreter → Existing → `.venv/bin/python`.
+
+Правой кнопкой по каталогу `src` → Mark Directory as → Sources Root. Каталог `gateway` источником того же модуля не помечать: там пакет `app`, а в корне лежит файл `app.py`. Рабочая директория запусков `run.py`, `app.py` и `python -m unittest` — корень репозитория. Тесты шлюза: рабочая директория `gateway`, цель pytest — `tests`.
+
+Интеграционные тесты читают только `TEST_DATABASE_URL`. Одноразовый кластер на `127.0.0.1:55432` (нужен сервер PostgreSQL 16, 17 или 18: Homebrew, Postgres.app или установщик EDB):
+
+```bash
+bash scripts/dev-postgres.sh start
+export TEST_DATABASE_URL=postgresql://snapshot@127.0.0.1:55432/genomiq_test
+python -m unittest discover -s tests -v
+bash scripts/dev-postgres.sh stop
+```
+
+Ту же переменную можно задать в Run Configuration PyCharm. `pg_dump` и `pg_restore` ищутся в PATH и в стандартных каталогах Homebrew, Postgres.app и `/Library/PostgreSQL`, поэтому клиент находится и когда PyCharm запущен из Dock и не видит PATH из `~/.zprofile`. `release-validation.ps1` остаётся сценарием для Windows.
+
 ## Review queue
 
 ClinVar and CPIC ingestion still write only their staging tables. When a staged record is inserted, updated, or removed, the same database transaction adds a row to `pending_changes`. Unchanged records are not queued. Approving a row records the reviewer and the time. It does not write `kb_groups`, `kb_genes`, `kb_sections`, `kb_genotypes`, `kb_pgx`, or `kb_recommendations`.

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
+import pg_backup
 from pg_backup import REQUIRED_TABLES, PgBackupError, backup_database, restore_database
 from tests.postgres_isolation import database_identity, test_database_url
 
@@ -95,6 +96,15 @@ class PgBackupSafetyTest(unittest.TestCase):
         self.assertNotIn("prod-password", dump_command)
         self.assertEqual(dump_env.get("PGPASSWORD"), "test-password")
         self.assertNotIn("DATABASE_URL", dump_env)
+
+    def test_client_tool_is_found_outside_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "pg_dump"
+            binary.write_text("#!/bin/sh\n", encoding="utf-8")
+            binary.chmod(0o755)
+            with patch("pg_backup.shutil.which", return_value=None):
+                with patch("pg_backup._client_directories", return_value=[Path(tmp)]):
+                    self.assertEqual(pg_backup._tool("pg_dump"), str(binary))
 
     def test_cli_restore_without_force_exits_nonzero(self):
         completed = subprocess.run(

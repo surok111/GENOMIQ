@@ -1,4 +1,6 @@
-docx==0.2.4
+# Python 3.11 or newer. numpy 2.4 and pandas 3.0 publish no wheels for 3.10.
+# Word files use python-docx (below). The separate PyPI project "docx" is a
+# different package and overwrites the same import name.
 openpyxl>=3.1.0
 pdfplumber>=0.11.0
 requests>=2.31.0

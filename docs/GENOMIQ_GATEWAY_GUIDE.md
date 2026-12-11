@@ -66,6 +66,8 @@ The old standalone project `C:\genomiq-api-gateway` is **not** the source of tru
 
 ### A. GenomIQ interpreter (no gateway)
 
+On macOS, open the repository root in PyCharm and use `.venv/bin/python` from `bash scripts/setup-macos.sh`. See the macOS section in the repository README. The Windows commands below use `C:\CParsing-Gen`.
+
 From repo root `C:\CParsing-Gen`:
 
 ```powershell

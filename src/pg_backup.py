@@ -144,6 +144,25 @@ def _parse_target(url: str) -> dict[str, str]:
     }
 
 
+def _client_directories() -> list[Path]:
+    """Directories that hold pg_dump when the GUI process PATH does not.
+
+    PyCharm on macOS, launched from the Dock, does not load Homebrew's shell
+    profile, so ``shutil.which`` misses a client that works in Terminal.
+    """
+    versions = ("18", "17", "16")
+    directories: list[Path] = []
+    for version in versions:
+        directories.append(Path(rf"C:\Program Files\PostgreSQL\{version}\bin"))
+        directories.append(Path(f"/Library/PostgreSQL/{version}/bin"))
+        directories.append(Path(f"/Applications/Postgres.app/Contents/Versions/{version}/bin"))
+        directories.append(Path(f"/opt/homebrew/opt/postgresql@{version}/bin"))
+        directories.append(Path(f"/usr/local/opt/postgresql@{version}/bin"))
+    directories.append(Path("/opt/homebrew/opt/libpq/bin"))
+    directories.append(Path("/usr/local/opt/libpq/bin"))
+    return directories
+
+
 def _tool(name: str) -> str:
     override = (os.environ.get("PG_DUMP" if name == "pg_dump" else "PG_RESTORE") or "").strip()
     if override:
@@ -151,10 +170,11 @@ def _tool(name: str) -> str:
     found = shutil.which(name) or shutil.which(f"{name}.exe")
     if found:
         return found
-    for version in ("18", "17", "16"):
-        candidate = Path(rf"C:\Program Files\PostgreSQL\{version}\bin") / f"{name}.exe"
-        if candidate.is_file():
-            return str(candidate)
+    for folder in _client_directories():
+        for filename in (name, f"{name}.exe"):
+            candidate = folder / filename
+            if candidate.is_file():
+                return str(candidate)
     raise PgBackupError(f"{name} was not found. Install the PostgreSQL client tools.")
 
 

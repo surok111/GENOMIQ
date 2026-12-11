@@ -1797,7 +1797,7 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
     from pgx_match import try_exact_interpretation
     exact = try_exact_interpretation(patient_gene, gene, group_name, pgx_result)
     if exact is not None:
-        return exact
+        return _with_why(exact, patient_gene, gene)
 
     recommendations = _collect_recommendations(gene)
     has_table = has_real_genotype_table(gene)
