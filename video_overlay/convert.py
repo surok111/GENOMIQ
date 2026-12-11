@@ -864,9 +864,15 @@ def main() -> None:
     parser.add_argument("--preview", action="store_true", help="Write stills instead of an mp4.")
     args = parser.parse_args()
     if args.input is None or not args.input.exists():
-        raise SystemExit("Source video not found. Pass --input with the recording.")
+        raise SystemExit(
+            "Source video not found. Pass --input with the recording. "
+            "A Windows sample path is not required."
+        )
     global FONTS
-    FONTS = load_fonts()
+    try:
+        FONTS = load_fonts()
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc)) from None
     if args.preview:
         preview(args.input)
     else:

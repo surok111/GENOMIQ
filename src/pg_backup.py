@@ -54,6 +54,7 @@ def backup_database(url: str, output: str | Path) -> dict:
         raise PgBackupError(f"Backup directory does not exist: {destination.parent}")
     pg_dump = _tool("pg_dump")
     pg_restore = _tool("pg_restore")
+    _require_compatible_tools(pg_dump, pg_restore)
     command = [
         pg_dump,
         "--format=custom",
@@ -158,6 +159,7 @@ def _client_directories() -> list[Path]:
         directories.append(Path(f"/Applications/Postgres.app/Contents/Versions/{version}/bin"))
         directories.append(Path(f"/opt/homebrew/opt/postgresql@{version}/bin"))
         directories.append(Path(f"/usr/local/opt/postgresql@{version}/bin"))
+        directories.append(Path(f"/usr/lib/postgresql/{version}/bin"))
     directories.append(Path("/opt/homebrew/opt/libpq/bin"))
     directories.append(Path("/usr/local/opt/libpq/bin"))
     return directories
@@ -175,7 +177,48 @@ def _tool(name: str) -> str:
             candidate = folder / filename
             if candidate.is_file():
                 return str(candidate)
-    raise PgBackupError(f"{name} was not found. Install the PostgreSQL client tools.")
+    raise PgBackupError(
+        f"{name} was not found on PATH or in Homebrew, Postgres.app, "
+        "the EDB installer, or /usr/lib/postgresql. "
+        "On macOS: brew install libpq, or install Postgres.app. "
+        "pg_dump and pg_restore must come from the same installation."
+    )
+
+
+def _client_version(path: str) -> str:
+    try:
+        completed = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    if completed.returncode != 0:
+        return ""
+    match = re.search(r"(\d+(?:\.\d+){1,2})", completed.stdout or "")
+    return match.group(1) if match else ""
+
+
+def _require_compatible_tools(dump: str, restore: str) -> None:
+    """Reject a pg_dump/pg_restore pair that is not one client installation."""
+    dump_path = Path(dump)
+    restore_path = Path(restore)
+    if not dump_path.is_file() or not restore_path.is_file():
+        return
+    if dump_path.resolve().parent != restore_path.resolve().parent:
+        raise PgBackupError(
+            "pg_dump and pg_restore are not from the same PostgreSQL installation "
+            f"({dump_path.parent} and {restore_path.parent})."
+        )
+    dump_version = _client_version(str(dump_path))
+    restore_version = _client_version(str(restore_path))
+    if dump_version and restore_version and dump_version != restore_version:
+        raise PgBackupError(
+            "pg_dump and pg_restore report different versions. "
+            "Use one PostgreSQL client installation."
+        )
 
 
 def _child_env(password: str) -> dict[str, str]:

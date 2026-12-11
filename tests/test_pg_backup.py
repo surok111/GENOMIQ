@@ -106,6 +106,50 @@ class PgBackupSafetyTest(unittest.TestCase):
                 with patch("pg_backup._client_directories", return_value=[Path(tmp)]):
                     self.assertEqual(pg_backup._tool("pg_dump"), str(binary))
 
+    def test_client_directories_cover_homebrew_postgres_app_and_linux(self):
+        folders = [str(path) for path in pg_backup._client_directories()]
+        self.assertIn("/opt/homebrew/opt/postgresql@16/bin", folders)
+        self.assertIn("/usr/local/opt/postgresql@16/bin", folders)
+        self.assertIn("/opt/homebrew/opt/libpq/bin", folders)
+        self.assertTrue(any("Postgres.app" in item for item in folders))
+        self.assertIn("/usr/lib/postgresql/16/bin", folders)
+
+    def test_dump_and_restore_from_different_directories_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            left = Path(tmp) / "16"
+            right = Path(tmp) / "17"
+            left.mkdir()
+            right.mkdir()
+            dump = left / "pg_dump"
+            restore = right / "pg_restore"
+            dump.write_text("#!/bin/sh\necho pg_dump\\n", encoding="utf-8")
+            restore.write_text("#!/bin/sh\necho pg_restore\\n", encoding="utf-8")
+            dump.chmod(0o755)
+            restore.chmod(0o755)
+            with patch("pg_backup._tool", side_effect=lambda name: str(dump if name == "pg_dump" else restore)):
+                with self.assertRaises(PgBackupError) as caught:
+                    backup_database(
+                        "postgresql://snapshot@127.0.0.1:55432/genomiq_test",
+                        Path(tmp) / "out.dump",
+                    )
+        self.assertIn("same PostgreSQL installation", str(caught.exception))
+        self.assertNotIn("password", str(caught.exception).lower())
+
+    def test_version_check_compares_numbers_not_program_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            dump = folder / "pg_dump"
+            restore = folder / "pg_restore"
+            dump.write_text("#!/bin/sh\necho 'pg_dump (PostgreSQL) 16.16'\n", encoding="utf-8")
+            restore.write_text("#!/bin/sh\necho 'pg_restore (PostgreSQL) 16.16'\n", encoding="utf-8")
+            dump.chmod(0o755)
+            restore.chmod(0o755)
+            pg_backup._require_compatible_tools(str(dump), str(restore))
+            restore.write_text("#!/bin/sh\necho 'pg_restore (PostgreSQL) 17.2'\n", encoding="utf-8")
+            with self.assertRaises(PgBackupError) as caught:
+                pg_backup._require_compatible_tools(str(dump), str(restore))
+        self.assertIn("different versions", str(caught.exception))
+
     def test_cli_restore_without_force_exits_nonzero(self):
         completed = subprocess.run(
             [

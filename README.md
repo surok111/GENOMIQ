@@ -39,52 +39,76 @@ GENOMIQ/
 
 ## Запуск
 
+Проверенный интерпретатор проекта — Python 3.12 (см. `.python-version`). На macOS его ставит `bash scripts/setup-macos.sh`: создаётся `.venv`, в него ставятся зависимости корня и `gateway/`.
+
+```bash
+bash scripts/setup-macos.sh
+cp .env.example .env
+.venv/bin/python run.py db-status
+.venv/bin/python -m streamlit run app.py
+```
+
+`cp .env.example .env` копирует шаблон, который есть в репозитории. В шаблоне нет настоящих ключей. Файл `.env` не коммитится.
+
+Windows, из корня репозитория:
+
 ```
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
 
-python run.py build                         # пересобрать базу знаний
+python run.py build
 python run.py report samples/test_report.txt
 streamlit run app.py
-
-python run.py sync --genes SOD2             # обновить один ген из OMIM/ClinVar/ClinPGx
-python run.py sync                          # все гены базы знаний
+python run.py sync --genes SOD2
+python run.py sync
 python run.py db-status
 python run.py clinvar-ingest --source path\to\variant_summary.txt.gz
 python run.py cpic-ingest
-python run.py backup                        # снимок SQLite + JSON
+python run.py backup
 python run.py backup --list
 python run.py backup --restore 20261101T083000Z
 ```
 
-Команды выше включают активацию venv в Windows (`venv\Scripts\activate`). На macOS и Linux интерпретатор лежит в `.venv/bin/python`.
+`python run.py backup` — снимок SQLite и JSON. Он не вызывает `pg_dump`.
 
 ## macOS и PyCharm
 
-Нужен Python 3.11 или новее. Для этого репозитория подходит 3.12: у `numpy==2.4.2` и `pandas==3.0.0` нет колёс для 3.10 и старше. Системный Python macOS сюда не ставится.
-
-Из корня репозитория:
-
-```bash
-bash scripts/setup-macos.sh
-cp .env.example .env
-```
-
-Скрипт создаёт `.venv` и ставит зависимости корня и `gateway/` в один интерпретатор. В PyCharm: Open — папка GENOMIQ, не `src` и не `gateway`. Settings → Project → Python Interpreter → Add Interpreter → Existing → `.venv/bin/python`.
-
-Правой кнопкой по каталогу `src` → Mark Directory as → Sources Root. Каталог `gateway` источником того же модуля не помечать: там пакет `app`, а в корне лежит файл `app.py`. Рабочая директория запусков `run.py`, `app.py` и `python -m unittest` — корень репозитория. Тесты шлюза: рабочая директория `gateway`, цель pytest — `tests`.
-
-Интеграционные тесты читают только `TEST_DATABASE_URL`. Одноразовый кластер на `127.0.0.1:55432` (нужен сервер PostgreSQL 16, 17 или 18: Homebrew, Postgres.app или установщик EDB):
+1. Откройте в PyCharm папку репозитория GENOMIQ. Не открывайте отдельно `src` или `gateway`.
+2. Интерпретатор: Settings → Project → Python Interpreter → Add Interpreter → Existing → `.venv/bin/python`. Его создаёт `bash scripts/setup-macos.sh`. Если `.venv` уже есть и это не Python 3.12, скрипт останавливается и не удаляет каталог.
+3. Sources Root: каталог `src`. В репозитории это записано в `.idea/GENOMIQ.iml`. Если PyCharm не подхватил модуль, правой кнопкой по `src` → Mark Directory as → Sources Root. Каталог `gateway` источником того же модуля не помечать: там пакет `app`, а в корне лежит файл `app.py`.
+4. Основное приложение: рабочая директория — корень репозитория. Конфигурация `GenomIQ Streamlit` (`.run/GenomIQ Streamlit.run.xml`) запускает `streamlit run app.py`. Конфигурация `GenomIQ db-status` читает локальный SQLite-кэш генов и не подключается к PostgreSQL.
+5. Тесты корня: рабочая директория — корень, команда `.venv/bin/python -m unittest discover -s tests -v`. Конфигурация `GenomIQ unittest` делает то же самое и не задаёт URL базы.
+6. Gateway: рабочая директория `gateway`. Конфигурация `Gateway pytest` запускает `pytest tests`. Конфигурация `Gateway uvicorn` запускает `uvicorn app.main:app --reload --host 127.0.0.1 --port 8000`. Очереди нужен Redis (`redis://localhost:6379/0`). База задач по умолчанию — SQLite `gateway/genomiq.db`. PostgreSQL для этого не обязателен.
+7. Тестовая PostgreSQL, только если нужны интеграционные тесты. Сервер слушает `127.0.0.1:55432`, не порт 5432:
 
 ```bash
 bash scripts/dev-postgres.sh start
 export TEST_DATABASE_URL=postgresql://snapshot@127.0.0.1:55432/genomiq_test
-python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 bash scripts/dev-postgres.sh stop
+bash scripts/dev-postgres.sh status
 ```
 
-Ту же переменную можно задать в Run Configuration PyCharm. `pg_dump` и `pg_restore` ищутся в PATH и в стандартных каталогах Homebrew, Postgres.app и `/Library/PostgreSQL`, поэтому клиент находится и когда PyCharm запущен из Dock и не видит PATH из `~/.zprofile`. `release-validation.ps1` остаётся сценарием для Windows.
+`start` создаёт или снова запускает кластер, который создал этот скрипт. `stop` останавливает его и оставляет каталог данных и `server.log`. `status` печатает состояние. `clean` удаляет каталог только если в нём есть маркер `.genomiq-dev-postgres` и `pg_ctl` подтвердил, что сервер остановлен. Чужой каталог и процесс, который просто занял порт, скрипт не трогает. `initdb`, `pg_ctl` и `createdb` берутся из одного каталога и должны сообщать одну версию.
+
+В Run Configuration PyCharm ту же `TEST_DATABASE_URL` можно добавить вручную после `start`. Готовой конфигурации, которая сама чистит или меняет базу, в `.run` нет.
+
+8. Запуск и остановка тестового сервера — команды выше. Без Homebrew-сервера: `brew install postgresql@16`. Postgres.app тоже подходит: скрипт ищет инструменты в `/opt/homebrew`, `/usr/local`, Postgres.app и `/Library/PostgreSQL`.
+9. Без PostgreSQL можно запускать Streamlit, `run.py db-status`, тесты шлюза и модульные тесты, которые не вызывают `tests.postgres_isolation`. Интеграционные модули при пустом `TEST_DATABASE_URL` завершаются ошибкой `TestDatabaseNotConfigured` и не читают `DATABASE_URL`.
+
+`pg_dump` и `pg_restore` ищутся в PATH и в каталогах Homebrew, Postgres.app, EDB и `/usr/lib/postgresql`. Пара `pg_dump`/`pg_restore` из разных каталогов для backup не используется. Пароль передаётся через `PGPASSWORD` дочернего процесса и вырезается из текста ошибки. `release-validation.ps1` остаётся сценарием для Windows.
+
+## Troubleshooting
+
+- `Python 3.12 is required` или `.venv` указывает на другую версию. Поставьте `brew install python@3.12` и снова запустите `bash scripts/setup-macos.sh`. Существующий `.venv` скрипт не удаляет.
+- PyCharm не видит `interpreter` или `pg_dump`. Он запущен из Dock и не читает `~/.zprofile`. Выберите `.venv/bin/python` явно. Клиент PostgreSQL скрипт backup ищет и вне PATH.
+- `ModuleNotFoundError` для модулей из `src`. Корень проекта — папка GENOMIQ, Sources Root — `src`, рабочая директория запуска — корень.
+- `ModuleNotFoundError: app` при старте gateway, либо импортируется корневой `app.py`. Рабочая директория gateway-запусков — `gateway`. Не помечайте `gateway` как Sources Root модуля, в котором уже есть `app.py`.
+- `Port 55432 is already in use`. Скрипт не останавливает чужой процесс. Посмотрите слушателя: `lsof -nP -iTCP:55432 -sTCP:LISTEN`.
+- `No font for regular` при сборке ролика в `video_overlay`. На macOS нужен Arial (`/System/Library/Fonts/Supplemental/Arial.ttf`), на Linux — DejaVu или Liberation. Windows-шрифт не обязателен. Входное видео передаётся явно: `python video_overlay/convert.py --input recording.mp4`.
+- `from docx import Document` падает после установки. Нужен пакет `python-docx`. Отдельный пакет PyPI `docx` занимает то же имя импорта и в `requirements.txt` не входит.
+- Интеграционный тест пишет, что не задан `TEST_DATABASE_URL`. Это не пропуск проверки: без одноразового сервера на `127.0.0.1:55432` такой тест не запускался. Не подставляйте рабочий `DATABASE_URL`.
 
 ## Review queue
 
