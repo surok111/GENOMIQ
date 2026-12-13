@@ -144,6 +144,7 @@ has_marker() {
   if ! IFS= read -r first < "$data_dir/$marker_name"; then
     first=""
   fi
+  first="${first%$'\r'}"
   [[ "$first" == "$marker_id" ]]
 }
 
@@ -172,13 +173,38 @@ server_state() {
 }
 
 port_open() {
+  # Do not stop at the first tool. Git Bash has no lsof, and its bash is
+  # built without /dev/tcp, so a busy Windows port would look free.
   if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
-    return
+    if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+      return 0
+    fi
   fi
   if command -v ss >/dev/null 2>&1; then
-    ss -ltn "sport = :${port}" | grep -q ":${port}"
-    return
+    if ss -ltn "sport = :${port}" | grep -q ":${port}"; then
+      return 0
+    fi
+  fi
+  local py=""
+  if command -v python3 >/dev/null 2>&1; then
+    py="$(command -v python3)"
+  elif command -v python >/dev/null 2>&1; then
+    py="$(command -v python)"
+  fi
+  if [[ -n "$py" ]]; then
+    # Bind, not connect. A listener that has not accept()ed still owns the
+    # port, and a connect from Windows Python under Git Bash can time out.
+    if "$py" -c 'import socket, sys
+s = socket.socket()
+try:
+    s.bind(("127.0.0.1", int(sys.argv[1])))
+except OSError:
+    sys.exit(0)
+finally:
+    s.close()
+sys.exit(1)' "$port"; then
+      return 0
+    fi
   fi
   (echo >/dev/tcp/127.0.0.1/"$port") >/dev/null 2>&1
 }
@@ -419,6 +445,7 @@ remove_owned_directory() {
   if ! IFS= read -r first < "$resolved/$marker_name"; then
     first=""
   fi
+  first="${first%$'\r'}"
   if [[ "$first" != "$marker_id" ]]; then
     echo "Refusing to remove $resolved: ownership marker does not match." >&2
     exit 1
