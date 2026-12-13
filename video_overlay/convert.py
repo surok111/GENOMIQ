@@ -34,13 +34,45 @@ from composition import (
 )
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_INPUT = Path(
+_WINDOWS_SAMPLE = Path(
     r"C:\Users\adm\Downloads\IMG-0526-1794920141102-wrm8n (online-video-cutter.com).mp4"
 )
+DEFAULT_INPUT = _WINDOWS_SAMPLE if _WINDOWS_SAMPLE.is_file() else None
 DEFAULT_OUTPUT = ROOT / "genomiq_pitch.mp4"
 PREVIEW_DIR = ROOT / "preview"
 
-FONT_DIR = Path(r"C:\Windows\Fonts")
+# Windows fonts stay first. PyCharm on macOS has neither C:\Windows\Fonts nor
+# Segoe UI; Arial and DejaVu cover the same roles.
+_FONT_ROLES: dict[str, tuple[Path, ...]] = {
+    "bold": (
+        Path(r"C:\Windows\Fonts\segoeuib.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        Path("/Library/Fonts/Arial Bold.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    ),
+    "regular": (
+        Path(r"C:\Windows\Fonts\segoeui.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+        Path("/Library/Fonts/Arial.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+    ),
+    "italic": (
+        Path(r"C:\Windows\Fonts\segoeuii.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Italic.ttf"),
+        Path("/Library/Fonts/Arial Italic.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf"),
+    ),
+    "condensed": (
+        Path(r"C:\Windows\Fonts\bahnschrift.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        Path("/Library/Fonts/Arial Bold.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    ),
+}
 PAPER = (246, 243, 236, 242)
 PAPER_SOLID = (246, 243, 236, 255)
 INK = (18, 28, 34, 255)
@@ -49,25 +81,35 @@ WHITE = (255, 255, 255, 255)
 HAIRLINE = (214, 206, 194, 255)
 
 
+def resolve_font(role: str) -> Path:
+    """Return the first installed face for a role."""
+    tried = _FONT_ROLES[role]
+    for path in tried:
+        if path.is_file():
+            return path
+    names = ", ".join(str(path) for path in tried)
+    raise FileNotFoundError(f"No font for {role}. Looked in: {names}")
+
+
 def load_fonts() -> dict[str, ImageFont.FreeTypeFont]:
-    def face(name: str, size: int) -> ImageFont.FreeTypeFont:
-        return ImageFont.truetype(str(FONT_DIR / name), size)
+    def face(role: str, size: int) -> ImageFont.FreeTypeFont:
+        return ImageFont.truetype(str(resolve_font(role)), size)
 
     return {
-        "kicker": face("segoeuib.ttf", 18),
-        "title": face("segoeuib.ttf", 46),
-        "title_sm": face("segoeuib.ttf", 34),
-        "subtitle": face("segoeui.ttf", 24),
-        "body": face("segoeui.ttf", 26),
-        "body_b": face("segoeuib.ttf", 24),
-        "speech": face("segoeuii.ttf", 20),
-        "num": face("bahnschrift.ttf", 54),
-        "num_sm": face("bahnschrift.ttf", 42),
-        "chip": face("segoeuib.ttf", 20),
-        "section": face("segoeuib.ttf", 18),
-        "tiny": face("segoeui.ttf", 16),
-        "thanks": face("segoeuib.ttf", 40),
-        "stamp": face("segoeuib.ttf", 22),
+        "kicker": face("bold", 18),
+        "title": face("bold", 46),
+        "title_sm": face("bold", 34),
+        "subtitle": face("regular", 24),
+        "body": face("regular", 26),
+        "body_b": face("bold", 24),
+        "speech": face("italic", 20),
+        "num": face("condensed", 54),
+        "num_sm": face("condensed", 42),
+        "chip": face("bold", 20),
+        "section": face("bold", 18),
+        "tiny": face("regular", 16),
+        "thanks": face("bold", 40),
+        "stamp": face("bold", 22),
     }
 
 
@@ -821,10 +863,16 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--preview", action="store_true", help="Write stills instead of an mp4.")
     args = parser.parse_args()
-    if not args.input.exists():
-        raise SystemExit(f"Source video not found: {args.input}")
+    if args.input is None or not args.input.exists():
+        raise SystemExit(
+            "Source video not found. Pass --input with the recording. "
+            "A Windows sample path is not required."
+        )
     global FONTS
-    FONTS = load_fonts()
+    try:
+        FONTS = load_fonts()
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc)) from None
     if args.preview:
         preview(args.input)
     else:
