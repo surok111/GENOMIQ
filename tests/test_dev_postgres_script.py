@@ -19,6 +19,39 @@ SCRIPT = ROOT / "scripts" / "dev-postgres.sh"
 MARKER = ".genomiq-dev-postgres"
 
 
+def _bash_argv() -> list[str]:
+    """Return a bash that can run the script.
+
+    On Windows, ``bash`` on PATH is often the WSL launcher. When that disk
+    image is missing, every script test fails before the script starts.
+    Git for Windows ships a bash that can run this file.
+    """
+    candidates = []
+    if os.name == "nt":
+        candidates.extend(
+            [
+                r"C:\Program Files\Git\bin\bash.exe",
+                r"C:\Program Files\Git\usr\bin\bash.exe",
+            ]
+        )
+    candidates.append("bash")
+    for candidate in candidates:
+        if candidate != "bash" and not Path(candidate).is_file():
+            continue
+        probe = subprocess.run(
+            [candidate, "-c", "echo genomiq-bash"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode == 0 and "genomiq-bash" in (probe.stdout or ""):
+            return [candidate]
+    return ["bash"]
+
+
+BASH = _bash_argv()
+
+
 def _write_executable(path: Path, body: str) -> None:
     path.write_text(textwrap.dedent(body).lstrip("\n"), encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -128,6 +161,19 @@ def _marker(data_dir: Path) -> None:
     )
 
 
+def _exchange(listener: socket.socket, port: int) -> None:
+    """Prove the original listener still accepts a connection.
+
+    ``listen(1)`` on Windows keeps an unaccepted connection in the backlog, so
+    a second ``connect`` times out until ``accept`` runs.
+    """
+    listener.settimeout(2)
+    probe = socket.create_connection(("127.0.0.1", port), timeout=2)
+    accepted, _ = listener.accept()
+    probe.close()
+    accepted.close()
+
+
 def _free_port() -> int:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -170,7 +216,7 @@ class DevPostgresScriptTest(unittest.TestCase):
         merged["GENOMIQ_PG_PORT"] = str(_free_port())
         merged.update(env)
         return subprocess.run(
-            ["bash", str(SCRIPT), command],
+            [*BASH, str(SCRIPT), command],
             env=merged,
             capture_output=True,
             text=True,
@@ -277,8 +323,7 @@ class DevPostgresScriptTest(unittest.TestCase):
         self.assertNotIn("TEST_DATABASE_URL=", completed.stdout)
         self.assertEqual((self.data_dir / "sentinel").read_text(encoding="utf-8"), "existing\n")
         self.assertFalse((self.data_dir / MARKER).exists())
-        probe = socket.create_connection(("127.0.0.1", port), timeout=2)
-        probe.close()
+        _exchange(listener, port)
 
         missing = self.tmp / "would-be-new-cluster"
         completed = self.run_script(
@@ -290,8 +335,7 @@ class DevPostgresScriptTest(unittest.TestCase):
         self.assertFalse(missing.exists())
         self.assertNotIn("TEST_DATABASE_URL=", completed.stdout)
         self.assertIn("already in use", completed.stderr)
-        probe = socket.create_connection(("127.0.0.1", port), timeout=2)
-        probe.close()
+        _exchange(listener, port)
 
     def test_start_failure_does_not_report_success(self):
         completed = self.run_script("start", MOCK_INITDB_CODE="1")

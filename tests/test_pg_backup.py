@@ -136,18 +136,26 @@ class PgBackupSafetyTest(unittest.TestCase):
         self.assertNotIn("password", str(caught.exception).lower())
 
     def test_version_check_compares_numbers_not_program_names(self):
+        versions = {
+            "pg_dump": "pg_dump (PostgreSQL) 16.16\n",
+            "pg_restore": "pg_restore (PostgreSQL) 16.16\n",
+        }
+
+        def fake_run(command, **kwargs):
+            name = Path(command[0]).name
+            return subprocess.CompletedProcess(command, 0, stdout=versions[name], stderr="")
+
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             dump = folder / "pg_dump"
             restore = folder / "pg_restore"
-            dump.write_text("#!/bin/sh\necho 'pg_dump (PostgreSQL) 16.16'\n", encoding="utf-8")
-            restore.write_text("#!/bin/sh\necho 'pg_restore (PostgreSQL) 16.16'\n", encoding="utf-8")
-            dump.chmod(0o755)
-            restore.chmod(0o755)
-            pg_backup._require_compatible_tools(str(dump), str(restore))
-            restore.write_text("#!/bin/sh\necho 'pg_restore (PostgreSQL) 17.2'\n", encoding="utf-8")
-            with self.assertRaises(PgBackupError) as caught:
+            dump.write_text("client", encoding="utf-8")
+            restore.write_text("client", encoding="utf-8")
+            with patch("pg_backup.subprocess.run", side_effect=fake_run):
                 pg_backup._require_compatible_tools(str(dump), str(restore))
+                versions["pg_restore"] = "pg_restore (PostgreSQL) 17.2\n"
+                with self.assertRaises(PgBackupError) as caught:
+                    pg_backup._require_compatible_tools(str(dump), str(restore))
         self.assertIn("different versions", str(caught.exception))
 
     def test_cli_restore_without_force_exits_nonzero(self):

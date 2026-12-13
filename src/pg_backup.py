@@ -145,23 +145,27 @@ def _parse_target(url: str) -> dict[str, str]:
     }
 
 
-def _client_directories() -> list[Path]:
+def _client_directories() -> list[str]:
     """Directories that hold pg_dump when the GUI process PATH does not.
 
     PyCharm on macOS, launched from the Dock, does not load Homebrew's shell
     profile, so ``shutil.which`` misses a client that works in Terminal.
+
+    These stay strings. On Windows, ``Path("/opt/homebrew/...")`` is rewritten
+    to ``\\opt\\homebrew\\...`` on the current drive, so a POSIX lookup path
+    would no longer match the directory it names.
     """
     versions = ("18", "17", "16")
-    directories: list[Path] = []
+    directories: list[str] = []
     for version in versions:
-        directories.append(Path(rf"C:\Program Files\PostgreSQL\{version}\bin"))
-        directories.append(Path(f"/Library/PostgreSQL/{version}/bin"))
-        directories.append(Path(f"/Applications/Postgres.app/Contents/Versions/{version}/bin"))
-        directories.append(Path(f"/opt/homebrew/opt/postgresql@{version}/bin"))
-        directories.append(Path(f"/usr/local/opt/postgresql@{version}/bin"))
-        directories.append(Path(f"/usr/lib/postgresql/{version}/bin"))
-    directories.append(Path("/opt/homebrew/opt/libpq/bin"))
-    directories.append(Path("/usr/local/opt/libpq/bin"))
+        directories.append(rf"C:\Program Files\PostgreSQL\{version}\bin")
+        directories.append(f"/Library/PostgreSQL/{version}/bin")
+        directories.append(f"/Applications/Postgres.app/Contents/Versions/{version}/bin")
+        directories.append(f"/opt/homebrew/opt/postgresql@{version}/bin")
+        directories.append(f"/usr/local/opt/postgresql@{version}/bin")
+        directories.append(f"/usr/lib/postgresql/{version}/bin")
+    directories.append("/opt/homebrew/opt/libpq/bin")
+    directories.append("/usr/local/opt/libpq/bin")
     return directories
 
 
@@ -173,8 +177,13 @@ def _tool(name: str) -> str:
     if found:
         return found
     for folder in _client_directories():
+        folder_text = os.fspath(folder)
+        # A leading slash is a POSIX absolute path. Windows pathlib would
+        # look for it on the current drive instead.
+        if os.name == "nt" and folder_text.startswith("/"):
+            continue
         for filename in (name, f"{name}.exe"):
-            candidate = folder / filename
+            candidate = Path(folder_text) / filename
             if candidate.is_file():
                 return str(candidate)
     raise PgBackupError(
