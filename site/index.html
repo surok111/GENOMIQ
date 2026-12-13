@@ -7,22 +7,9 @@
   <meta name="description" content="Analysis and interpretation of genetic data. Clinical correlation, clear reports, and a database built for careful integration.">
   <meta name="theme-color" content="#101317">
   <link rel="icon" href="assets/logo.png" type="image/png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <svg class="sprite" aria-hidden="true" focusable="false">
-    <defs>
-      <linearGradient id="metal" x1="12%" y1="0%" x2="88%" y2="100%">
-        <stop offset="0%" stop-color="#d7e0e5"/>
-        <stop offset="30%" stop-color="#6e797f"/>
-        <stop offset="100%" stop-color="#1b2227"/>
-      </linearGradient>
-    </defs>
-  </svg>
-
   <header class="nav" data-nav-bar>
     <nav aria-label="Primary">
       <a href="#contacts">Contacts</a>
@@ -96,8 +83,17 @@
         <article class="glass" tabindex="0">
           <div class="glass-face">
             <svg class="glyph" viewBox="0 0 48 48" aria-hidden="true">
-              <rect x="9" y="8.5" width="30" height="12" rx="3"/>
-              <rect x="9" y="27.5" width="30" height="12" rx="3"/>
+              <defs>
+                <linearGradient id="metal-server" x1="12%" y1="0%" x2="88%" y2="100%">
+                  <stop offset="0%" stop-color="#d7e0e5"/>
+                  <stop offset="30%" stop-color="#6e797f"/>
+                  <stop offset="100%" stop-color="#1b2227"/>
+                </linearGradient>
+              </defs>
+              <g stroke="url(#metal-server)">
+                <rect x="9" y="8.5" width="30" height="12" rx="3"/>
+                <rect x="9" y="27.5" width="30" height="12" rx="3"/>
+              </g>
             </svg>
             <h3>API Server</h3>
           </div>
@@ -106,10 +102,19 @@
         <article class="glass" tabindex="0">
           <div class="glass-face">
             <svg class="glyph" viewBox="0 0 48 48" aria-hidden="true">
-              <path d="M32.2 18.2A10 10 0 0 0 15.6 16"/>
-              <path d="M15.2 11.8v5.2h5.1"/>
-              <path d="M15.8 29.8A10 10 0 0 0 32.4 32"/>
-              <path d="M32.8 36.2v-5.2h-5.1"/>
+              <defs>
+                <linearGradient id="metal-update" x1="12%" y1="0%" x2="88%" y2="100%">
+                  <stop offset="0%" stop-color="#d7e0e5"/>
+                  <stop offset="30%" stop-color="#6e797f"/>
+                  <stop offset="100%" stop-color="#1b2227"/>
+                </linearGradient>
+              </defs>
+              <g stroke="url(#metal-update)">
+                <path d="M32.2 18.2A10 10 0 0 0 15.6 16"/>
+                <path d="M15.2 11.8v5.2h5.1"/>
+                <path d="M15.8 29.8A10 10 0 0 0 32.4 32"/>
+                <path d="M32.8 36.2v-5.2h-5.1"/>
+              </g>
             </svg>
             <h3>Update</h3>
           </div>
@@ -118,8 +123,17 @@
         <article class="glass" tabindex="0">
           <div class="glass-face">
             <svg class="glyph" viewBox="0 0 48 48" aria-hidden="true">
-              <circle cx="24" cy="24" r="11.25"/>
-              <path d="M17.2 24.4 21.2 28.3 31 18.2"/>
+              <defs>
+                <linearGradient id="metal-check" x1="12%" y1="0%" x2="88%" y2="100%">
+                  <stop offset="0%" stop-color="#d7e0e5"/>
+                  <stop offset="30%" stop-color="#6e797f"/>
+                  <stop offset="100%" stop-color="#1b2227"/>
+                </linearGradient>
+              </defs>
+              <g stroke="url(#metal-check)">
+                <circle cx="24" cy="24" r="11.25"/>
+                <path d="M17.2 24.4 21.2 28.3 31 18.2"/>
+              </g>
             </svg>
             <h3>Validation</h3>
           </div>
