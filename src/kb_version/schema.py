@@ -78,14 +78,14 @@ def ensure_version_schema(conn) -> None:
     import psycopg
 
     with conn.cursor() as cur:
-        cur.execute("SELECT to_regclass('public.kb_current')")
+        cur.execute("SELECT to_regclass(format('%I.kb_current', current_schema()))")
         ready = cur.fetchone()[0] is not None
         if ready:
             cur.execute(
                 """
                 SELECT 1
                 FROM information_schema.columns
-                WHERE table_schema = 'public'
+                WHERE table_schema = current_schema()
                   AND table_name = 'pending_changes'
                   AND column_name = 'base_version_id'
                 """

@@ -21,6 +21,31 @@ from tests.postgres_isolation import test_database_url
 
 
 class IsolatedSnapshotQueryTest(unittest.TestCase):
+    def test_version_schema_is_created_in_current_search_path(self):
+        import psycopg
+        from psycopg import sql
+        from kb_version.schema import ensure_version_schema
+
+        parent = "snap_parent_" + uuid.uuid4().hex[:12]
+        child = "snap_child_" + uuid.uuid4().hex[:12]
+        with psycopg.connect(test_database_url()) as conn:
+            try:
+                for schema in (parent, child):
+                    conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+                conn.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(parent)))
+                conn.execute("CREATE TABLE pending_changes (id uuid PRIMARY KEY)")
+                ensure_version_schema(conn)
+                conn.execute(sql.SQL("SET LOCAL search_path TO {}, {}").format(
+                    sql.Identifier(child), sql.Identifier(parent)
+                ))
+                conn.execute("CREATE TABLE pending_changes (id uuid PRIMARY KEY)")
+                ensure_version_schema(conn)
+                self.assertIsNotNone(conn.execute(
+                    "SELECT to_regclass(%s)", (child + ".kb_version",)
+                ).fetchone()[0])
+            finally:
+                conn.rollback()
+
     def test_select_uses_the_snapshot_pointer(self):
         import psycopg
 

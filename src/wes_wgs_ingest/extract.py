@@ -82,6 +82,15 @@ class ExtractionError(RuntimeError):
     """The extraction workflow refused to publish or delete."""
 
 
+class ExtractionInterrupted(ExtractionError):
+    """A progress callback interrupted an extraction before sealing."""
+
+    def __init__(self, records: int, alleles: int):
+        super().__init__("extraction progress callback interrupted")
+        self.records = records
+        self.alleles = alleles
+
+
 @dataclass(frozen=True)
 class ExtractionResult:
     source_extraction_id: str
@@ -104,6 +113,8 @@ def publish_extraction(
     germline_assertion: str | None = None,
     outcome: str = "sealed",
     after_records: Callable[[str], None] | None = None,
+    progress: Callable[[int, bool], None] | None = None,
+    retain_interrupted: bool = False,
 ) -> ExtractionResult:
     """Insert source identity for ``path`` and finish the attempt.
 
@@ -159,25 +170,33 @@ def publish_extraction(
                 profile.extraction_profile_id,
                 artifact_id,
             )
-            record_count, allele_count = _write_records(
-                conn,
-                session,
-                extraction.source_extraction_id,
-                artifact_id,
-            )
-            if not session.header.shape_ok:
+            final_status = outcome
+            interrupted = False
+            try:
+                record_count, allele_count = _write_records(
+                    conn, session, extraction.source_extraction_id, artifact_id, progress
+                )
+            except ExtractionInterrupted as exc:
+                if not retain_interrupted:
+                    raise
+                record_count, allele_count = exc.records, exc.alleles
+                final_status = "failed"
+                interrupted = True
+            if not interrupted and not session.header.shape_ok:
                 raise ExtractionError(
                     "the VCF reader stopped before every record was split"
                 )
+            if not interrupted and not session.finish().source_identity_matches:
+                raise ExtractionError("the VCF bytes changed during extraction")
             _lock_extraction_identity(conn, extraction.source_extraction_id)
             if after_records is not None:
                 after_records(extraction.source_extraction_id)
-            finish_source_extraction(conn, extraction.source_extraction_id, outcome)
+            finish_source_extraction(conn, extraction.source_extraction_id, final_status)
             return ExtractionResult(
                 extraction.source_extraction_id,
                 profile.extraction_profile_id,
                 artifact_id,
-                outcome,
+                final_status,
                 False,
                 record_count,
                 allele_count,
@@ -340,6 +359,7 @@ def _write_records(
     session: ParseSession,
     source_extraction_id: str,
     source_artifact_id: str,
+    progress: Callable[[int, bool], None] | None = None,
 ) -> tuple[int, int]:
     record_count = 0
     allele_count = 0
@@ -368,9 +388,7 @@ def _write_records(
             ),
         )
         record_count += 1
-        if view.retention != "parsed":
-            continue
-        for allele in view.alleles:
+        for allele in view.alleles if view.retention == "parsed" else ():
             if not allele.storable:
                 continue
             insert_source_allele(
@@ -383,6 +401,16 @@ def _write_records(
                 ),
             )
             allele_count += 1
+        if progress is not None:
+            try:
+                progress(record_count, False)
+            except Exception as exc:
+                raise ExtractionInterrupted(record_count, allele_count) from exc
+    if progress is not None:
+        try:
+            progress(record_count, True)
+        except Exception as exc:
+            raise ExtractionInterrupted(record_count, allele_count) from exc
     return record_count, allele_count
 
 

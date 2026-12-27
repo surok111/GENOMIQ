@@ -180,6 +180,12 @@ def _select_bullet(bullet: dict, observed: dict) -> tuple[bool, str]:
 
 def _display_token(row: dict, observed: dict, quality: str) -> str:
     cell = row.get("genotype") or {}
+    # Preserve the source's locus-qualified spelling for a single genotype
+    # with an explicit equivalent alias, such as TC (521 TC).
+    if len(cell.get("tokens") or []) == 1 and cell.get("aliases"):
+        token = cell["tokens"][0]
+        if _same(token, observed) or quality == "explicit_alias":
+            return cell.get("raw") or token["raw"]
     for token in cell.get("tokens") or []:
         if _same(token, observed):
             return token["raw"]

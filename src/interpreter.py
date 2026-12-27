@@ -1207,6 +1207,10 @@ def _bullet_applies(bullet: str, info: dict) -> bool:
         patient_stars = {item for item in labels if str(item).startswith("*")}
         if not (paren_stars & patient_stars):
             return False
+        row_kind = _phenotype_kind(_row_phenotype(info))
+        bullet_kind = _phenotype_kind(bullet.split(":", 1)[0])
+        if row_kind and bullet_kind and row_kind != bullet_kind:
+            return False
     if groups and patient:
         row_kind = _phenotype_kind(_row_phenotype(info))
         bullet_kind = _phenotype_kind(bullet.split(":", 1)[0])
@@ -1797,6 +1801,43 @@ def interpret_gene(patient_gene: dict, gene_index: dict) -> dict:
     from pgx_match import try_exact_interpretation
     exact = try_exact_interpretation(patient_gene, gene, group_name, pgx_result)
     if exact is not None:
+        # A phenotype-headed bullet can name individual star alleles rather
+        # than a diplotype. Include it only when both the matched row phenotype
+        # and a named allele support the scope. Keep its complete source text.
+        row_kind = _phenotype_kind(_row_phenotype(exact))
+        recommendations = [
+            text for text in exact.get("recommendations", []) if not text.rstrip().endswith(":")
+        ]
+        if exact.get("status") == "matched" and row_kind:
+            for text in _collect_recommendations(gene):
+                if (_parenthetical_star_scope(text)
+                        and _phenotype_kind(text.split(":", 1)[0]) == row_kind
+                        and _bullet_applies(text, exact)
+                        and text not in recommendations):
+                    recommendations.append(text)
+        exact["recommendations"] = recommendations
+        # A conflicting phenotype explicitly supplied with the patient result
+        # must not be echoed as the matched phenotype. For bare genotypes the
+        # exact matcher retains explicitly genotype-scoped source bullets.
+        supplied_kind = _phenotype_kind(patient_gene.get("result", ""))
+        if supplied_kind and row_kind and supplied_kind != row_kind:
+            exact["recommendations"] = [
+                text for text in exact["recommendations"] if _bullet_applies(text, exact)
+            ]
+        # The source parser flattens nested bullets. Recover an explicitly
+        # genotype-scoped parent only across its adjacent Risk/Recommendation
+        # children in the same section. Never attach an orphan to another row.
+        if exact.get("status") == "matched":
+            for section in gene.get("sections") or []:
+                scoped_parent = False
+                for raw in section.get("bullets") or []:
+                    text = _strip_md(str(raw)).strip()
+                    if re.match(r"^(Риск|Рекомендация)\s*:", text, re.I):
+                        if scoped_parent and re.match(r"^Рекомендация\s*:", text, re.I):
+                            if text not in exact["recommendations"]:
+                                exact["recommendations"].append(text)
+                        continue
+                    scoped_parent = bool(_leading_scope_groups(text) and _bullet_applies(text, exact))
         return _with_why(exact, patient_gene, gene)
 
     recommendations = _collect_recommendations(gene)
