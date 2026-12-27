@@ -71,7 +71,7 @@ class Migration0004Test(unittest.TestCase):
             conn.rollback()
 
         with psycopg.connect(self.schema_url) as conn:
-            applied = upgrade(conn)
+            applied = upgrade(conn, target=PROVENANCE)
             after = _checksums(conn)
             self.assertEqual(applied, [FINDINGS, PROVENANCE])
             self.assertEqual(after[FOUNDATION], before[FOUNDATION])
@@ -81,7 +81,7 @@ class Migration0004Test(unittest.TestCase):
                 after[FINDINGS],
                 hashlib.sha256((SQL_DIR / f"{FINDINGS}.sql").read_bytes()).hexdigest(),
             )
-            self.assertEqual(upgrade(conn), [])
+            self.assertEqual(upgrade(conn, target=PROVENANCE), [])
             conn.rollback()
             with conn.transaction():
                 _prepare_source(conn)

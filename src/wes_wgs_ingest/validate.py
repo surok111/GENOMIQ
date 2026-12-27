@@ -22,17 +22,28 @@ import hashlib
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from psycopg.pq import TransactionStatus
 
 from wes_wgs_ingest.classify import is_sequence, same_base_text, vcf_integer
+from wes_wgs_ingest.reference_manifest import (
+    ReferenceTrustPolicy,
+    canonical_manifest,
+    parse_manifest,
+    verify_provenance,
+    verify_resources,
+)
+from wes_wgs_ingest import reference_resources as rr
 from wes_wgs_schema.repository import (
     ReferenceValidation,
     complete_reference_validation,
     fail_reference_validation,
     get_reference_validation,
+    get_reference_release_manifest,
     insert_reference_contig,
     insert_reference_contig_alias,
+    insert_reference_release_manifest,
     insert_reference_sequence,
     insert_reference_validation,
     insert_reference_validation_allele,
@@ -41,6 +52,7 @@ from wes_wgs_schema.repository import (
 
 COMPARISON_PROFILE = "genomiq-ref-compare/1.8"
 SOFTWARE_VERSION = "1"
+VERIFIED_SOFTWARE_VERSION = "2-verified-fasta"
 MANIFEST_NAME = "genomiq-reference-manifest/1"
 _ASSEMBLIES = frozenset({"GRCh37", "GRCh38"})
 _ELIGIBLE_CLASSES = frozenset({"snv", "small_indel"})
@@ -48,6 +60,14 @@ _ELIGIBLE_CLASSES = frozenset({"snv", "small_indel"})
 
 class ValidationError(RuntimeError):
     """The reference workflow refused the registration or the validation."""
+
+
+class ReferenceValidationError(ValidationError):
+    """A trusted reference could not be resolved or used. Safe for public results."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -68,6 +88,8 @@ class ValidationRun:
     reused: bool
     record_count: int
     allele_count: int
+    error_code: str | None = None
+    reference_mode: str = "controlled"
 
 
 def register_reference(
@@ -129,37 +151,145 @@ def register_reference(
     return reference_id
 
 
+def register_reference_release(
+    conn,
+    *,
+    manifest: Mapping[str, object],
+    resources: Mapping[str, bytes],
+    trust_policy: ReferenceTrustPolicy,
+) -> str:
+    """Verify and bind a release to the existing reference registry.
+
+    The caller owns the transaction and supplies an independently controlled
+    approval policy. No rows are written before all verification succeeds.
+    """
+    _require_open_transaction(conn)
+    manifest_text = canonical_manifest(manifest)
+    release = parse_manifest(manifest_text)
+    digest = verify_provenance(release, trust_policy)
+    sequences = verify_resources(release, dict(resources))
+    contigs = [
+        ReferenceContig(c["name"], sequences[c["name"]], c["mitochondrial"], tuple(c["aliases"]))
+        for c in release["contigs"]
+    ]
+    # A savepoint prevents partial registry writes if the caller catches an error.
+    with conn.transaction():
+        lock_key = hashlib.sha256(
+            ("genomiq-reference-release:" + release["release_id"]).encode("ascii")
+        ).hexdigest()
+        _lock_digest(conn, lock_key)
+        existing = get_reference_release_manifest(conn, release["release_id"])
+        if existing is not None:
+            if existing[1] != manifest_text or existing[2] != digest:
+                raise ValidationError("release identifier is already bound to a different manifest")
+            return str(existing[0])
+        reference_id = register_reference(
+            conn,
+            assembly=release["assembly"],
+            dataset_name=release["release_id"],
+            dataset_version=release["source_version"],
+            contigs=contigs,
+        )
+        insert_reference_release_manifest(
+            conn,
+            release_id=release["release_id"],
+            reference_sequence_id=reference_id,
+            schema_version=release["schema_version"],
+            manifest_text=manifest_text,
+            content_sha256=digest,
+            approval_policy_id=trust_policy.policy_id,
+        )
+    return reference_id
+
+
 def validate_execution(
     conn,
     parser_execution_id: str,
-    reference_sequence_id: str,
+    reference_sequence_id: str | None = None,
     *,
     sequences: Mapping[str, str] | None = None,
+    reference_release_id: str | None = None,
+    fasta_path: str | Path | None = None,
+    index_path: str | Path | None = None,
+    index_id: str | None = None,
     rerun: bool = False,
     after_results: Callable[[str], None] | None = None,
 ) -> ValidationRun:
-    """Validate the execution's sealed records against the registered reference.
+    """Validate sealed records using an approved release or controlled input.
 
-    A running validation for this execution and reference is returned. A
-    completed one is returned unless ``rerun`` is set. A failed validation
-    stays. ``sequences`` maps a contig name to the uppercase base string
-    named by that contig's checksum. Omitting a contig does not invent a
-    mismatch. ``after_results`` runs after the result rows and before
-    completion. A ``ValidationError`` from that work rolls the result rows
-    back and marks this validation failed.
+    Supply release ID, FASTA path, index path and index ID for trusted access.
+    The registry determines the reference sequence ID. An optional supplied
+    sequence ID must agree. Legacy sequences are controlled input only and
+    cannot be combined with a registered release request. Legacy results are
+    never reused by the verified path.
     """
     _require_open_transaction(conn)
+    trusted = any(value is not None for value in (reference_release_id, fasta_path, index_path, index_id))
+    if trusted:
+        if not reference_release_id:
+            raise ReferenceValidationError("REFERENCE_RELEASE_REQUIRED", "a reference release ID is required")
+        if sequences is not None:
+            raise ReferenceValidationError("REFERENCE_INPUT_CONFLICT", "controlled sequences cannot accompany a release")
+        if fasta_path is None or index_path is None or not index_id:
+            raise ReferenceValidationError("REFERENCE_RESOURCE_UNAVAILABLE", "FASTA, index and index ID are required")
+        try:
+            reader = rr.open_registered_reference(conn, reference_release_id, fasta_path=fasta_path,
+                                                  index_path=index_path, index_id=index_id)
+        except rr.ReferenceNotRegistered:
+            # Legacy references without an approved release envelope are not trusted.
+            known = conn.execute(
+                "SELECT 1 FROM wes_wgs.reference_sequence WHERE dataset_name = %s LIMIT 1",
+                (reference_release_id,),
+            ).fetchone()
+            envelope = get_reference_release_manifest(conn, reference_release_id)
+            if known or envelope:
+                raise ReferenceValidationError("REFERENCE_NOT_APPROVED", "release is not approved or is inconsistent") from None
+            raise ReferenceValidationError("REFERENCE_NOT_FOUND", "reference release was not found") from None
+        except rr.ReferenceResourceError as exc:
+            raise _resource_error(exc) from None
+        with reader:
+            if reference_sequence_id is not None and reference_sequence_id != reader.reference_sequence_id:
+                raise ReferenceValidationError("REFERENCE_INPUT_CONFLICT", "reference sequence does not match release")
+            return _validate_execution(conn, parser_execution_id, reader.reference_sequence_id,
+                                       sequences=None, reader=reader, rerun=rerun, after_results=after_results)
+    if not reference_sequence_id:
+        raise ReferenceValidationError("REFERENCE_RELEASE_REQUIRED", "a reference release or controlled sequence ID is required")
+    return _validate_execution(conn, parser_execution_id, reference_sequence_id, sequences=sequences,
+                               reader=None, rerun=rerun, after_results=after_results)
+
+
+def _resource_error(exc: rr.ReferenceResourceError) -> ReferenceValidationError:
+    """Map filesystem failures to stable messages without exposing paths."""
+    for kind, code, message in (
+        (rr.FastaMissing, "REFERENCE_FASTA_MISSING", "registered FASTA is unavailable"),
+        (rr.IndexMissing, "REFERENCE_INDEX_MISSING", "registered FASTA index is unavailable"),
+        (rr.FastaContentMismatch, "REFERENCE_FASTA_INTEGRITY", "FASTA differs from the registered release"),
+        (rr.IndexContentMismatch, "REFERENCE_INDEX_INTEGRITY", "index differs from the registered release"),
+        (rr.InvalidIndex, "REFERENCE_INDEX_INVALID", "registered index is invalid or does not match FASTA"),
+        (rr.ResourceChanged, "REFERENCE_CHANGED", "reference resource changed during validation"),
+        (rr.InvalidInterval, "REFERENCE_INTERVAL_INVALID", "reference interval is invalid or exceeds the read limit"),
+    ):
+        if isinstance(exc, kind):
+            return ReferenceValidationError(code, message)
+    return ReferenceValidationError("REFERENCE_READ_FAILED", "reference resource could not be read")
+
+
+def _validate_execution(conn, parser_execution_id: str, reference_sequence_id: str, *,
+                        sequences: Mapping[str, str] | None, reader: rr.VerifiedReference | None,
+                        rerun: bool, after_results: Callable[[str], None] | None) -> ValidationRun:
     execution = _lock_execution(conn, parser_execution_id)
     if execution["execution_status"] != "completed":
         raise ValidationError("reference validation cites a completed parser execution")
     reference = _lock_reference(conn, reference_sequence_id)
     _sequences_match_registration(conn, reference_sequence_id, sequences)
-    existing = _matching_validations(conn, parser_execution_id, reference_sequence_id)
+    existing = _matching_validations(conn, parser_execution_id, reference_sequence_id, verified=reader is not None)
     running = next((row for row in existing if row[1] == "running"), None)
     if running is not None:
+        _check_reused_reference(reader)
         return _run_from_stored(conn, str(running[0]), reused=True)
     completed = [row for row in existing if row[1] == "completed"]
     if completed and not rerun:
+        _check_reused_reference(reader)
         return _run_from_stored(conn, str(completed[0][0]), reused=True)
     validation_id = str(uuid.uuid4())
     insert_reference_validation(
@@ -172,7 +302,7 @@ def validate_execution(
             reference_sequence_id,
             "running",
             COMPARISON_PROFILE,
-            SOFTWARE_VERSION,
+            VERIFIED_SOFTWARE_VERSION if reader is not None else SOFTWARE_VERSION,
         ),
     )
     try:
@@ -183,10 +313,18 @@ def validate_execution(
                 execution,
                 reference,
                 sequences,
+                reader,
             )
             if after_results is not None:
                 after_results(validation_id)
+            if reader is not None:
+                reader.check_unchanged()
             complete_reference_validation(conn, validation_id)
+    except rr.ReferenceResourceError as exc:
+        fail_reference_validation(conn, validation_id)
+        return ValidationRun(validation_id, execution["parser_execution_id"], execution["analysis_id"],
+                             reference_sequence_id, "failed", False, 0, 0, _resource_error(exc).code,
+                             "verified" if reader is not None else "controlled")
     except ValidationError:
         fail_reference_validation(conn, validation_id)
         return ValidationRun(
@@ -198,7 +336,14 @@ def validate_execution(
             False,
             0,
             0,
+            reference_mode="verified" if reader is not None else "controlled",
         )
+    except Exception:
+        # The result savepoint has rolled back. Do not leave a running row if
+        # the caller catches an unexpected exception and commits.
+        if conn.info.transaction_status == TransactionStatus.INTRANS:
+            fail_reference_validation(conn, validation_id)
+        raise
     return ValidationRun(
         validation_id,
         execution["parser_execution_id"],
@@ -208,7 +353,16 @@ def validate_execution(
         False,
         record_count,
         allele_count,
+        reference_mode="verified" if reader is not None else "controlled",
     )
+
+
+def _check_reused_reference(reader: rr.VerifiedReference | None) -> None:
+    if reader is not None:
+        try:
+            reader.check_unchanged()
+        except rr.ReferenceResourceError as exc:
+            raise _resource_error(exc) from None
 
 
 def _require_open_transaction(conn) -> None:
@@ -332,7 +486,7 @@ def _sequences_match_registration(conn, reference_sequence_id: str, sequences: M
             raise ValidationError("reference bases do not match the registered contig checksum")
 
 
-def _matching_validations(conn, parser_execution_id: str, reference_sequence_id: str):
+def _matching_validations(conn, parser_execution_id: str, reference_sequence_id: str, *, verified: bool):
     return conn.execute(
         """
         SELECT reference_validation_id, execution_status
@@ -340,14 +494,16 @@ def _matching_validations(conn, parser_execution_id: str, reference_sequence_id:
         WHERE parser_execution_id = %s
           AND reference_sequence_id = %s
           AND comparison_profile = %s
+          AND (software_version = %s) = %s
         ORDER BY reference_validation_id
         FOR UPDATE
         """,
-        (parser_execution_id, reference_sequence_id, COMPARISON_PROFILE),
+        (parser_execution_id, reference_sequence_id, COMPARISON_PROFILE, VERIFIED_SOFTWARE_VERSION, verified),
     ).fetchall()
 
 
-def _write_results(conn, validation_id: str, execution: dict, reference: dict, sequences: Mapping[str, str] | None):
+def _write_results(conn, validation_id: str, execution: dict, reference: dict,
+                   sequences: Mapping[str, str] | None, reader: rr.VerifiedReference | None):
     contigs = _contig_index(conn, reference["reference_sequence_id"])
     records = conn.execute(
         """
@@ -397,6 +553,7 @@ def _write_results(conn, validation_id: str, execution: dict, reference: dict, s
             alt_text=row[5],
             contigs=contigs,
             sequences=sequences,
+            reader=reader,
             identity=identity,
         )
         insert_reference_validation_record(
@@ -472,6 +629,7 @@ def _record_result(
     alt_text: str | None,
     contigs: dict[str, dict],
     sequences: Mapping[str, str] | None,
+    reader: rr.VerifiedReference | None = None,
     identity: str,
 ) -> tuple[str, bool, str | None, tuple[str, ...]]:
     if identity == "build_mismatch":
@@ -509,10 +667,15 @@ def _record_result(
     if end > length:
         codes.append("REC_REF_INTERVAL_OUT_OF_RANGE")
         return "failed", mitochondrial, None, tuple(codes)
-    bases = None if sequences is None else sequences.get(contig["name"])
-    if bases is None:
-        return "unverified", mitochondrial, None, tuple(codes)
-    expected = bases[position - 1 : end]
+    # VCF POS is 1-based. The FASTA API uses zero-based, half-open intervals.
+    start = position - 1
+    if reader is not None:
+        expected = reader.read(contig["name"], start, start + len(ref_text))
+    else:
+        bases = None if sequences is None else sequences.get(contig["name"])
+        if bases is None:
+            return "unverified", mitochondrial, None, tuple(codes)
+        expected = bases[start:end]
     if not same_base_text(ref_text, expected):
         codes.append("REC_REF_MISMATCH")
         return "failed", mitochondrial, None, tuple(codes)
@@ -570,4 +733,5 @@ def _run_from_stored(conn, reference_validation_id: str, *, reused: bool) -> Val
         reused,
         int(records),
         int(alleles),
+        reference_mode="verified" if stored.software_version == VERIFIED_SOFTWARE_VERSION else "controlled",
     )

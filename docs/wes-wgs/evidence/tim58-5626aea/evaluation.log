@@ -1,0 +1,17 @@
+test_a_later_evaluation_leaves_the_earlier_row (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_a_later_evaluation_leaves_the_earlier_row) ... ok
+test_accepted_evaluation_cites_the_execution_and_not_the_pointer (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_accepted_evaluation_cites_the_execution_and_not_the_pointer) ... ok
+test_clinical_pointers_stay_null (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_clinical_pointers_stay_null) ... ok
+test_committed_evaluation_is_visible_to_a_fresh_transaction (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_committed_evaluation_is_visible_to_a_fresh_transaction) ... ok
+test_confirmed_build_without_a_registered_sequence_is_blocked (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_confirmed_build_without_a_registered_sequence_is_blocked) ... ok
+test_decision_findings_and_counts_must_match_the_gates (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_decision_findings_and_counts_must_match_the_gates) ... ok
+test_disagreement_and_rollback_leave_no_evaluation (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_disagreement_and_rollback_leave_no_evaluation) ... ok
+test_each_decision_keeps_its_closed_gates (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_each_decision_keeps_its_closed_gates) ... ok
+test_evaluation_update_and_delete_are_rejected (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_evaluation_update_and_delete_are_rejected) ... ok
+test_finding_code_must_be_in_the_catalog (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_finding_code_must_be_in_the_catalog) ... ok
+test_finding_update_and_delete_are_rejected (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_finding_update_and_delete_are_rejected) ... ok
+test_not_mvp_rejection_codes_are_not_inferred (tests.test_wes_wgs_evaluate.AcceptanceEvaluationTest.test_not_mvp_rejection_codes_are_not_inferred) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 2.704s
+
+OK

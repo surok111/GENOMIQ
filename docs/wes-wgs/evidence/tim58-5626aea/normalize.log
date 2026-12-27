@@ -1,0 +1,21 @@
+test_caller_rollback_allows_the_same_request (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_caller_rollback_allows_the_same_request) ... ok
+test_deletion_at_contig_start_keeps_the_right_anchor (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_deletion_at_contig_start_keeps_the_right_anchor) ... ok
+test_equivalent_indels_left_align_on_the_registered_sequence (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_equivalent_indels_left_align_on_the_registered_sequence) ... ok
+test_homopolymer_deletion_at_contig_start_uses_the_right_anchor (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_homopolymer_deletion_at_contig_start_uses_the_right_anchor) ... ok
+test_indel_at_contig_end_stays_within_the_contig (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_indel_at_contig_end_stays_within_the_contig) ... ok
+test_insertion_at_contig_start_stays_at_position_1 (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_insertion_at_contig_start_stays_at_position_1) ... ok
+test_insertion_rolled_to_contig_start_keeps_the_right_anchor (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_insertion_rolled_to_contig_start_keeps_the_right_anchor) ... ok
+test_missing_mismatch_unsupported_and_failed_stay_distinct (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_missing_mismatch_unsupported_and_failed_stay_distinct) ... ok
+test_missing_reference_sequence_does_not_anchor_trim (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_missing_reference_sequence_does_not_anchor_trim) ... ok
+test_multiallelic_records_normalize_each_alt_index (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_multiallelic_records_normalize_each_alt_index) ... ok
+test_no_right_anchor_stores_no_successful_variant (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_no_right_anchor_stores_no_successful_variant) ... ok
+test_ref_disagreement_does_not_succeed (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_ref_disagreement_does_not_succeed) ... ok
+test_reference_length_mismatch_is_not_a_checksum_mismatch (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_reference_length_mismatch_is_not_a_checksum_mismatch) ... ok
+test_same_request_is_serialized (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_same_request_is_serialized) ... ok
+test_successful_normalization_is_idempotent_and_build_aware (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_successful_normalization_is_idempotent_and_build_aware) ... ok
+test_supersession_is_per_analysis (tests.test_wes_wgs_normalize.NormalizationWorkflowTest.test_supersession_is_per_analysis) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 3.708s
+
+OK

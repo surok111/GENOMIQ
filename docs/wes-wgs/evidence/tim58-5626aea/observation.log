@@ -1,0 +1,14 @@
+test_a_second_insert_for_the_same_link_is_rejected (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_a_second_insert_for_the_same_link_is_rejected) ... ok
+test_caller_rollback_removes_the_uncommitted_observation (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_caller_rollback_removes_the_uncommitted_observation) ... ok
+test_clinical_pointers_stay_null (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_clinical_pointers_stay_null) ... ok
+test_committed_observation_is_visible_to_a_fresh_transaction (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_committed_observation_is_visible_to_a_fresh_transaction) ... ok
+test_each_analysis_observes_the_same_allele_independently (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_each_analysis_observes_the_same_allele_independently) ... ok
+test_observation_update_and_delete_are_rejected (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_observation_update_and_delete_are_rejected) ... ok
+test_successful_link_receives_one_observation (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_successful_link_receives_one_observation) ... ok
+test_supersession_preserves_the_observation (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_supersession_preserves_the_observation) ... ok
+test_unsuccessful_links_reject_an_observation (tests.test_wes_wgs_observe.ObservationWorkflowTest.test_unsuccessful_links_reject_an_observation) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.885s
+
+OK

@@ -48,6 +48,7 @@ class HeaderInfo:
     sites_only: bool = False
     column_count: int = 0
     format_ids: set[str] = field(default_factory=set)
+    field_lines: list[str] = field(default_factory=list)
     declared_build: str | None = None
     build_code: str | None = None
     early_code: str | None = None
@@ -458,6 +459,8 @@ class ParseSession:
                 self.header.early_line = line_number
                 self.header.early_value = safe_text(decoded)
                 break
+            if decoded.startswith(("##INFO=", "##FORMAT=")):
+                self.header.field_lines.append(decoded)
             malformed_contig = _meta_line(decoded, declarations, self.header.format_ids) or malformed_contig
         self.header_lines = line_number
         if self.header.early_code is None and not saw_column:

@@ -587,6 +587,48 @@ def get_source_allele(conn, source_allele_id: str) -> SourceAllele | None:
     return SourceAllele(_text(row[0]), _text(row[1]), int(row[2]), row[3])
 
 
+def read_reference_release_manifest(conn, release_id: str) -> tuple | None:
+    """Read the immutable approved release envelope without locking it."""
+    return conn.execute(
+        """
+        SELECT reference_sequence_id, manifest_text, content_sha256, approval_policy_id
+        FROM wes_wgs.reference_release_manifest
+        WHERE release_id = %s
+        """,
+        (release_id,),
+    ).fetchone()
+
+
+def get_reference_release_manifest(conn, release_id: str) -> tuple | None:
+    """Return the immutable release binding while holding a shared row lock."""
+    return conn.execute(
+        """
+        SELECT reference_sequence_id, manifest_text, content_sha256
+        FROM wes_wgs.reference_release_manifest
+        WHERE release_id = %s
+        FOR SHARE
+        """,
+        (release_id,),
+    ).fetchone()
+
+
+def insert_reference_release_manifest(
+    conn, *, release_id: str, reference_sequence_id: str, schema_version: str,
+    manifest_text: str, content_sha256: str, approval_policy_id: str,
+) -> None:
+    """Insert a verified release envelope in the caller's transaction."""
+    conn.execute(
+        """
+        INSERT INTO wes_wgs.reference_release_manifest
+            (release_id, reference_sequence_id, schema_version, manifest_text,
+             content_sha256, approval_policy_id)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (release_id, reference_sequence_id, schema_version, manifest_text,
+         content_sha256, approval_policy_id),
+    )
+
+
 def insert_reference_sequence(
     conn,
     reference_sequence_id: str,

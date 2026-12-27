@@ -1,0 +1,11 @@
+test_a_failed_validation_keeps_its_id_and_a_retry_is_new (tests.test_wes_wgs_validate.ReferenceValidationTest.test_a_failed_validation_keeps_its_id_and_a_retry_is_new) ... ok
+test_caller_rollback_drops_the_uncommitted_validation (tests.test_wes_wgs_validate.ReferenceValidationTest.test_caller_rollback_drops_the_uncommitted_validation) ... ok
+test_matching_reference_is_idempotent_and_leaves_prior_rows_unchanged (tests.test_wes_wgs_validate.ReferenceValidationTest.test_matching_reference_is_idempotent_and_leaves_prior_rows_unchanged) ... ok
+test_missing_and_mismatched_reference_identity_are_not_base_mismatches (tests.test_wes_wgs_validate.ReferenceValidationTest.test_missing_and_mismatched_reference_identity_are_not_base_mismatches) ... ok
+test_reference_distinctions_stay_on_the_validation_rows (tests.test_wes_wgs_validate.ReferenceValidationTest.test_reference_distinctions_stay_on_the_validation_rows) ... ok
+test_same_execution_validation_is_serialized (tests.test_wes_wgs_validate.ReferenceValidationTest.test_same_execution_validation_is_serialized) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.180s
+
+OK

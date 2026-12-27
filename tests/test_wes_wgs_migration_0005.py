@@ -216,7 +216,7 @@ class Migration0005Test(unittest.TestCase):
         import psycopg
 
         with psycopg.connect(self.schema_url) as conn:
-            applied = upgrade(conn)
+            applied = upgrade(conn, target=PROVENANCE)
             recorded = _checksums(conn)
         self.assertEqual(applied, list(CHAIN))
         self.assertEqual(list(recorded), list(CHAIN))
@@ -229,7 +229,7 @@ class Migration0005Test(unittest.TestCase):
         with psycopg.connect(self.schema_url) as conn:
             upgrade(conn, target=FINDINGS)
             before = _checksums(conn)
-            applied = upgrade(conn)
+            applied = upgrade(conn, target=PROVENANCE)
             after = _checksums(conn)
         self.assertEqual(set(before), set(PRIOR))
         self.assertEqual(applied, [PROVENANCE])
@@ -238,7 +238,7 @@ class Migration0005Test(unittest.TestCase):
             self.assertEqual(after[version], _file_checksum(version))
         self.assertEqual(after[PROVENANCE], _file_checksum(PROVENANCE))
         with psycopg.connect(self.schema_url) as conn:
-            self.assertEqual(upgrade(conn), [])
+            self.assertEqual(upgrade(conn, target=PROVENANCE), [])
 
     def test_failed_migration_is_atomic(self):
         import psycopg

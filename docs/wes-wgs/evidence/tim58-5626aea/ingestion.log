@@ -1,0 +1,113 @@
+test_accepted_structural_fixtures (tests.test_wes_wgs_ingest.CorpusTests.test_accepted_structural_fixtures) ... ok
+test_chr_m_is_not_inferred_as_mitochondrial (tests.test_wes_wgs_ingest.CorpusTests.test_chr_m_is_not_inferred_as_mitochondrial) ... ok
+test_grch37_small_deletion_is_not_lifted (tests.test_wes_wgs_ingest.CorpusTests.test_grch37_small_deletion_is_not_lifted) ... ok
+test_identical_lines_stay_accepted (tests.test_wes_wgs_ingest.CorpusTests.test_identical_lines_stay_accepted) ... ok
+test_malformed_line_invents_no_allele (tests.test_wes_wgs_ingest.CorpusTests.test_malformed_line_invents_no_allele) ... ok
+test_missing_build_blocks_without_rejecting (tests.test_wes_wgs_ingest.CorpusTests.test_missing_build_blocks_without_rejecting) ... ok
+test_missing_qual_filter_info_stay_dot (tests.test_wes_wgs_ingest.CorpusTests.test_missing_qual_filter_info_stay_dot) ... ok
+test_multiallelic_alleles_are_independent (tests.test_wes_wgs_ingest.CorpusTests.test_multiallelic_alleles_are_independent) ... ok
+test_multisample_selects_no_sample_and_stores_no_records (tests.test_wes_wgs_ingest.CorpusTests.test_multisample_selects_no_sample_and_stores_no_records) ... ok
+test_padded_indel_is_not_rewritten (tests.test_wes_wgs_ingest.CorpusTests.test_padded_indel_is_not_rewritten) ... ok
+test_phase_is_preserved (tests.test_wes_wgs_ingest.CorpusTests.test_phase_is_preserved) ... ok
+test_rejected_fixtures (tests.test_wes_wgs_ingest.CorpusTests.test_rejected_fixtures) ... ok
+test_single_sample_snv_keeps_gt (tests.test_wes_wgs_ingest.CorpusTests.test_single_sample_snv_keeps_gt) ... ok
+test_sites_only_is_not_assessed (tests.test_wes_wgs_ingest.CorpusTests.test_sites_only_is_not_assessed) ... ok
+test_unsupported_alleles_are_preserved (tests.test_wes_wgs_ingest.CorpusTests.test_unsupported_alleles_are_preserved) ... ok
+test_alt_indexes_follow_the_vcf_order (tests.test_wes_wgs_ingest.EdgeTests.test_alt_indexes_follow_the_vcf_order) ... ok
+test_assembly_line_is_not_a_build (tests.test_wes_wgs_ingest.EdgeTests.test_assembly_line_is_not_a_build) ... ok
+test_bom_and_version_and_formats (tests.test_wes_wgs_ingest.EdgeTests.test_bom_and_version_and_formats) ... ok
+test_build_tokens (tests.test_wes_wgs_ingest.EdgeTests.test_build_tokens) ... ok
+test_bytes_that_change_between_passes_are_not_a_completed_import (tests.test_wes_wgs_ingest.EdgeTests.test_bytes_that_change_between_passes_are_not_a_completed_import) ... ok
+test_conflict_and_repeated_call (tests.test_wes_wgs_ingest.EdgeTests.test_conflict_and_repeated_call) ... ok
+test_duplicated_gt_selects_neither_copy (tests.test_wes_wgs_ingest.EdgeTests.test_duplicated_gt_selects_neither_copy) ... ok
+test_empty_alt_token_is_invalid_and_not_stored_as_dot (tests.test_wes_wgs_ingest.EdgeTests.test_empty_alt_token_is_invalid_and_not_stored_as_dot) ... ok
+test_empty_required_fields_stay_empty (tests.test_wes_wgs_ingest.EdgeTests.test_empty_required_fields_stay_empty) ... ok
+test_germline_gates (tests.test_wes_wgs_ingest.EdgeTests.test_germline_gates) ... ok
+test_indel_length_boundary (tests.test_wes_wgs_ingest.EdgeTests.test_indel_length_boundary) ... ok
+test_locator_does_not_confirm_or_conflict (tests.test_wes_wgs_ingest.EdgeTests.test_locator_does_not_confirm_or_conflict) ... ok
+test_missing_gt_is_not_reference (tests.test_wes_wgs_ingest.EdgeTests.test_missing_gt_is_not_reference) ... ok
+test_mixed_valid_and_invalid_records_do_not_reject_the_file (tests.test_wes_wgs_ingest.EdgeTests.test_mixed_valid_and_invalid_records_do_not_reject_the_file) ... ok
+test_ref_mismatch_rule_is_not_applied_without_a_reference (tests.test_wes_wgs_ingest.EdgeTests.test_ref_mismatch_rule_is_not_applied_without_a_reference) ... ok
+test_supplied_germline_text_other_than_the_two_exact_strings_is_malformed (tests.test_wes_wgs_ingest.EdgeTests.test_supplied_germline_text_other_than_the_two_exact_strings_is_malformed) ... ok
+test_whole_field_alt_dot_has_no_allele (tests.test_wes_wgs_ingest.EdgeTests.test_whole_field_alt_dot_has_no_allele) ... ok
+test_crlf_and_gzip_text (tests.test_wes_wgs_ingest.GrammarTests.test_crlf_and_gzip_text) ... ok
+test_genotype_order_and_breakends (tests.test_wes_wgs_ingest.GrammarTests.test_genotype_order_and_breakends) ... ok
+test_round_trip_on_disposable_database (tests.test_wes_wgs_ingest.PersistTests.test_round_trip_on_disposable_database) ... ERROR
+test_generated_stream_stays_bounded (tests.test_wes_wgs_ingest.StreamingTests.test_generated_stream_stays_bounded) ... ok
+test_reader_never_asks_for_the_whole_file (tests.test_wes_wgs_ingest.StreamingTests.test_reader_never_asks_for_the_whole_file) ... ok
+test_ingestion_refuses_the_wrong_database (tests.test_wes_wgs_ingest.UrlGuardTests.test_ingestion_refuses_the_wrong_database) ... ok
+test_a_partial_write_rolls_back_and_an_uncited_failure_can_be_deleted (tests.test_wes_wgs_extract.ExtractionWorkflowTest.test_a_partial_write_rolls_back_and_an_uncited_failure_can_be_deleted) ... ok
+test_external_germline_text_is_retained_without_changing_source_rows (tests.test_wes_wgs_extract.ExtractionWorkflowTest.test_external_germline_text_is_retained_without_changing_source_rows) ... ok
+test_one_running_attempt_is_serialized (tests.test_wes_wgs_extract.ExtractionWorkflowTest.test_one_running_attempt_is_serialized) ... ok
+test_publication_seals_source_identity_without_committing (tests.test_wes_wgs_extract.ExtractionWorkflowTest.test_publication_seals_source_identity_without_committing) ... ok
+test_sealed_attempt_is_reused_and_a_failed_attempt_keeps_its_id (tests.test_wes_wgs_extract.ExtractionWorkflowTest.test_sealed_attempt_is_reused_and_a_failed_attempt_keeps_its_id) ... ok
+test_source_lines_alt_tokens_and_unparsed_rows_keep_their_indexes (tests.test_wes_wgs_extract.ExtractionWorkflowTest.test_source_lines_alt_tokens_and_unparsed_rows_keep_their_indexes) ... ok
+test_external_assertion_matches_only_the_exact_strings (tests.test_wes_wgs_extract.GermlineAssertionClassificationTest.test_external_assertion_matches_only_the_exact_strings) ... ok
+test_a_failed_attempt_rolls_back_and_a_retry_uses_a_new_execution (tests.test_wes_wgs_execute.ParserWorkflowTest.test_a_failed_attempt_rolls_back_and_a_retry_uses_a_new_execution) ... ok
+test_a_running_execution_is_returned_without_a_second_insert (tests.test_wes_wgs_execute.ParserWorkflowTest.test_a_running_execution_is_returned_without_a_second_insert) ... ok
+test_caller_rollback_of_a_recorded_failure_drops_the_uncommitted_row (tests.test_wes_wgs_execute.ParserWorkflowTest.test_caller_rollback_of_a_recorded_failure_drops_the_uncommitted_row) ... ok
+test_caller_rollback_removes_the_execution (tests.test_wes_wgs_execute.ParserWorkflowTest.test_caller_rollback_removes_the_execution) ... ok
+test_completed_execution_persists_interpretations_without_clinical_acceptance (tests.test_wes_wgs_execute.ParserWorkflowTest.test_completed_execution_persists_interpretations_without_clinical_acceptance) ... ok
+test_different_profiles_both_complete_for_one_extraction (tests.test_wes_wgs_execute.ParserWorkflowTest.test_different_profiles_both_complete_for_one_extraction) ... ok
+test_every_v19_fixture_keeps_its_structural_outcome (tests.test_wes_wgs_execute.ParserWorkflowTest.test_every_v19_fixture_keeps_its_structural_outcome) ... ok
+test_germline_classes_stay_distinct_and_do_not_relabel_rejection (tests.test_wes_wgs_execute.ParserWorkflowTest.test_germline_classes_stay_distinct_and_do_not_relabel_rejection) ... ok
+test_missing_and_duplicate_gt_stay_distinct_from_reference (tests.test_wes_wgs_execute.ParserWorkflowTest.test_missing_and_duplicate_gt_stay_distinct_from_reference) ... ok
+test_rec_columns_retention_and_structural_outcome_precedence (tests.test_wes_wgs_execute.ParserWorkflowTest.test_rec_columns_retention_and_structural_outcome_precedence) ... ok
+test_same_profile_concurrent_start_reuses_the_completed_execution (tests.test_wes_wgs_execute.ParserWorkflowTest.test_same_profile_concurrent_start_reuses_the_completed_execution) ... ok
+test_selection_follows_the_pointer_rules (tests.test_wes_wgs_execute.ParserWorkflowTest.test_selection_follows_the_pointer_rules) ... ok
+test_sequence_allocation_and_historical_interpretations_stay_readable (tests.test_wes_wgs_execute.ParserWorkflowTest.test_sequence_allocation_and_historical_interpretations_stay_readable) ... ok
+test_unsupported_alleles_are_preserved_without_normalization (tests.test_wes_wgs_execute.ParserWorkflowTest.test_unsupported_alleles_are_preserved_without_normalization) ... ok
+test_concurrent_conflicting_requests_keep_one_code (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_concurrent_conflicting_requests_keep_one_code) ... ok
+test_concurrent_identical_requests_return_one_id (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_concurrent_identical_requests_return_one_id) ... ok
+test_concurrent_rejection_findings_allow_one_row (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_concurrent_rejection_findings_allow_one_row) ... ok
+test_path_classification_does_not_store_a_suffix_as_content (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_path_classification_does_not_store_a_suffix_as_content) ... ok
+test_rejection_only_and_no_data_evaluations_use_the_durable_row (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_rejection_only_and_no_data_evaluations_use_the_durable_row) ... ok
+test_resolve_or_create_uses_the_artifact_checksum (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_resolve_or_create_uses_the_artifact_checksum) ... ok
+test_same_code_returns_the_same_id_and_a_different_code_conflicts (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_same_code_returns_the_same_id_and_a_different_code_conflicts) ... ok
+test_unique_violation_savepoint_keeps_the_caller_transaction_open (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_unique_violation_savepoint_keeps_the_caller_transaction_open) ... ok
+test_writer_does_not_commit_or_create_without_a_caller_transaction (tests.test_wes_wgs_rejection.FileLevelRejectionTest.test_writer_does_not_commit_or_create_without_a_caller_transaction) ... ok
+
+======================================================================
+ERROR: test_round_trip_on_disposable_database (tests.test_wes_wgs_ingest.PersistTests.test_round_trip_on_disposable_database)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<repo>\src\wes_wgs_ingest\persist.py", line 161, in _ingest_connection
+    _insert_records(conn, artifact_id, batch)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<repo>\src\wes_wgs_ingest\persist.py", line 443, in _insert_records
+    conn.cursor().executemany(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^
+        """
+        ^^^
+    ...<8 lines>...
+        record_rows,
+        ^^^^^^^^^^^^
+    )
+    ^
+  File "<venv>\Lib\site-packages\psycopg\cursor.py", line 148, in executemany
+    raise ex.with_traceback(None)
+psycopg.errors.UndefinedColumn: column "record_state" of relation "source_record" does not exist
+LINE 5: ...fo_text, format_text, sample_text, retained_line, record_sta...
+                                                             ^
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "<repo>\tests\test_wes_wgs_ingest.py", line 617, in test_round_trip_on_disposable_database
+    result = ingest_vcf(FIXTURES / "06_multiallelic_v42.vcf", germline="true", database_url=url)
+  File "<repo>\src\wes_wgs_ingest\persist.py", line 94, in ingest_vcf
+    return _ingest_connection(
+        conn,
+    ...<6 lines>...
+        cleanup_on_interrupt=cleanup_on_interrupt,
+    )
+  File "<repo>\src\wes_wgs_ingest\persist.py", line 192, in _ingest_connection
+    raise IngestError(
+    ...<3 lines>...
+    ) from exc
+wes_wgs_ingest.model.IngestError: Ingestion stopped before a terminal file outcome (UndefinedColumn).
+
+----------------------------------------------------------------------
+Ran 68 tests in 13.120s
+
+FAILED (errors=1)

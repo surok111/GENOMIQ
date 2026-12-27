@@ -207,7 +207,8 @@ def normalize_allele(
 def left_align(position: int, ref: str, alt: str, contig: str) -> tuple[int, str, str]:
     """Return the parsimonious left-aligned allele on ``contig``.
 
-    ``position`` is 1-based. Shared ending bases are removed, including a
+    Legacy VCF adapter only. For verified interbase normalization use
+    sequence_normalize.normalize. ``position`` is 1-based. Shared ending bases are removed, including a
     removal that empties one allele, and the reference base to the left is
     then copied onto both alleles. At position 1, one empty allele is restored
     by appending the reference base at the right edge of the remaining REF.
@@ -216,6 +217,11 @@ def left_align(position: int, ref: str, alt: str, contig: str) -> tuple[int, str
     """
     ref_text = ref.upper()
     alt_text = alt.upper()
+    if (type(position) is not int or position < 1 or not ref_text or not alt_text
+            or ref_text == alt_text or position - 1 + len(ref_text) > len(contig)
+            or any(base not in "ACGTN" for base in ref_text + alt_text)
+            or contig[position - 1:position - 1 + len(ref_text)].upper() != ref_text):
+        raise NormalizationError("the allele has no parsimonious REF and ALT on its declared build")
     guard = len(contig) + 2
     while guard:
         guard -= 1
