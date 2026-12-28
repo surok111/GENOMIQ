@@ -34,6 +34,7 @@ ADOPTION = "0003_normalization_before_adoption"
 FINDINGS = "0004_acceptance_finding_immutable"
 PROVENANCE = "0005_file_level_rejection"
 RELEASE_MANIFEST = "0006_reference_release_manifest"
+NORMALIZATION_V2 = "0007_gn_edit_v2_persistence"
 
 
 def upgrade(conn, *, target=FOUNDATION, directory=None):
@@ -64,8 +65,8 @@ OBS = "00000000-0000-4000-8000-00000000054b"
 class MigrationSourceTest(unittest.TestCase):
     def test_packaged_migration_is_the_foundation(self):
         versions = [item.version for item in list_migrations()]
-        self.assertEqual(versions, [FOUNDATION, SCOPE, ADOPTION, FINDINGS, PROVENANCE, RELEASE_MANIFEST])
-        self.assertEqual(head_version(), RELEASE_MANIFEST)
+        self.assertEqual(versions, [FOUNDATION, SCOPE, ADOPTION, FINDINGS, PROVENANCE, RELEASE_MANIFEST, NORMALIZATION_V2])
+        self.assertEqual(head_version(), NORMALIZATION_V2)
 
     def test_sql_does_not_touch_the_knowledge_base_or_store_vcf_bytes(self):
         text = (ROOT / "src" / "wes_wgs_schema" / "sql" / f"{FOUNDATION}.sql").read_text(
@@ -102,7 +103,7 @@ class SchemaConstraintTest(unittest.TestCase):
             bytea = _bytea_columns(conn)
         self.assertEqual(applied, [FOUNDATION])
         self.assertEqual(report["current"], FOUNDATION)
-        self.assertEqual(report["pending"], [SCOPE, ADOPTION, FINDINGS, PROVENANCE, RELEASE_MANIFEST])
+        self.assertEqual(report["pending"], [SCOPE, ADOPTION, FINDINGS, PROVENANCE, RELEASE_MANIFEST, NORMALIZATION_V2])
         self.assertTrue(report["outdated"])
         self.assertIn("source_artifact", tables)
         self.assertIn("normalized_variant", tables)
