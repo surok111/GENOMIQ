@@ -163,6 +163,7 @@ class NormalizationV2MigrationTest(unittest.TestCase):
 
     def test_runtime_group_cannot_bypass_trusted_writer(self):
         import psycopg
+        from psycopg import sql
 
         role = "genomiq_test_runtime_" + uuid.uuid4().hex[:12]
         bootstrap = (ROOT / "ops" / "postgres" / "wes_wgs_roles.sql").read_text(encoding="utf-8")
@@ -171,7 +172,7 @@ class NormalizationV2MigrationTest(unittest.TestCase):
             upgrade(conn)
             conn.execute(bootstrap)
             conn.commit()
-            conn.execute(psycopg.sql.SQL("SET ROLE {}").format(psycopg.sql.Identifier(role)))
+            conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 with conn.transaction():
                     conn.execute("""
@@ -182,7 +183,7 @@ class NormalizationV2MigrationTest(unittest.TestCase):
                     """, ("genomiq:edit1:sha256:" + "0" * 64, hashlib.sha256(b"A").hexdigest()))
             conn.execute("RESET ROLE")
             conn.commit()
-            conn.execute(psycopg.sql.SQL("DROP ROLE {}").format(psycopg.sql.Identifier(role)))
+            conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
             conn.commit()
 
     def test_public_role_has_no_direct_write_privilege(self):
