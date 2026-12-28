@@ -183,6 +183,11 @@ def ingest_vcf(
             vcf_version=inspection.vcf_version, declared_build=inspection.declared_build,
             reused_artifact=reused, max_buffer=inspection.max_buffer,
             reference_status=inspection.reference_status,
+            normalization_status=inspection.normalization_status,
+            analysis_ready=inspection.analysis_ready,
+            reference_checked=inspection.reference_checked,
+            source_identity_matches=inspection.source_identity_matches,
+            normalized_allele_count=inspection.normalized_allele_count,
             source_extraction_id=extraction_id, parser_execution_id=execution_id,
             file_level_rejection_id=rejection_id,
         )
