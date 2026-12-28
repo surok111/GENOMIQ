@@ -21,6 +21,7 @@ This is a **proposed model** for review. ARTICLE and IDEAS were retrieved in ful
 | [I — Conformance](I-conformance.md) | Synthetic fixtures and expected results |
 | [J — Decisions](J-open-decisions.md) | Approval questions and evidence gaps |
 | [K — Workspace context](K-workspace-context.md) | Notion workspace map and dependencies |
+| [N — P5/P6 execution readiness](N-P5-P6-execution-readiness.md) | Handoff scope, implementation order, database gates, ingestion boundary and acceptance evidence |
 
 ## Evidence notation
 
@@ -39,3 +40,8 @@ This is a **proposed model** for review. ARTICLE and IDEAS were retrieved in ful
 - S9 [DRAGEN 4.2 Variant Normalization](https://support-docs.illumina.com/SW/dragen_v42/Content/SW/DRAGEN/VarNorm.htm) describes left alignment, parsimony and MNP decomposition.
 
 Notion sources are [ARTICLE](https://app.notion.com/p/4413c57d09d180cb9857e769d87320bb) and [IDEAS](https://app.notion.com/p/43c3c57d09d1808798b8f144f8f52705). The latter is a proposal inspired by DRAGEN. Public vendor documentation establishes only the behaviors it explicitly describes.
+
+
+## Current execution handoff
+
+For the current repository baseline and the bounded P5/P6 implementation contract, see [N — P5/P6 execution readiness](N-P5-P6-execution-readiness.md). This handoff is scoped to persistence and ingestion integration of the existing GN-edit/1 core; it does not authorize or claim completion of haplotype-aware normalization, SPDI/VOCA, VRS Full Justification, or cross-assembly liftover.
