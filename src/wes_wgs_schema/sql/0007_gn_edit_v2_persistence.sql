@@ -144,7 +144,8 @@ CREATE TABLE wes_wgs.normalization_request_v2 (
         request_sha256 = encode(public.digest(request_bytes, 'sha256'), 'hex')
     ),
     CONSTRAINT normalization_request_v2_reference_all_or_none CHECK (
-        (reference_sequence_id IS NULL AND release_id IS NULL AND reference_contig_name IS NULL)
+        (reference_sequence_id IS NULL AND release_id IS NULL AND reference_contig_name IS NULL
+         AND reference_validation_id IS NULL)
         OR
         (reference_sequence_id IS NOT NULL AND release_id IS NOT NULL
          AND reference_contig_name IS NOT NULL)
