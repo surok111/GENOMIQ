@@ -260,6 +260,10 @@ def run_parser(
         conn, analysis_id, extraction.source_extraction_id, profile
     )
     inspection = _inspect(source, analysis.germline_assertion, germline_text)
+    if not inspection.source_identity_matches or (
+        inspection.content_sha256, inspection.byte_size
+    ) != (digest, size):
+        raise ParserError("the VCF bytes changed during parsing")
     running = next((row for row in existing if row[1] == "running"), None)
     if running is not None:
         return _run_from_stored(conn, str(running[0]), inspection, reused=True)

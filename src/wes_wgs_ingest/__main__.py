@@ -34,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     payload = {
         "analysis_id": result.analysis_id,
         "source_artifact_id": result.source_artifact_id,
+        "source_extraction_id": result.source_extraction_id,
+        "parser_execution_id": result.parser_execution_id,
+        "file_level_rejection_id": result.file_level_rejection_id,
+        "file_outcome_adopted": False,
         "subject_id": result.subject_id,
         "file_outcome": result.file_outcome,
         "structural_outcome": result.structural_outcome,

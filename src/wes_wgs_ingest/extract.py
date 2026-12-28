@@ -209,6 +209,22 @@ def publish_extraction(
         session.close()
 
 
+def publish_rejection(conn, session: ParseSession, code: str) -> tuple[str, str]:
+    """Record an inspected durable rejection on the current extraction profile."""
+    from wes_wgs_ingest.reject import persist_file_level_rejection
+
+    _require_open_transaction(conn)
+    artifact_id = _ensure_artifact(conn, session)
+    profile = _ensure_profile(conn)
+    rejection_id = persist_file_level_rejection(
+        conn, path=session.path, rejection_code=code,
+        file_level_rejection_id=str(uuid.uuid4()),
+        source_artifact_id=artifact_id,
+        extraction_profile_id=profile.extraction_profile_id,
+    )
+    return artifact_id, rejection_id
+
+
 def discard_uncited_failed_extraction(conn, source_extraction_id: str) -> None:
     """Delete one failed attempt that no later row cites.
 

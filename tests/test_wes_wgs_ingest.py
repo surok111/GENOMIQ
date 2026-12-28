@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
-import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -591,7 +590,6 @@ class UrlGuardTests(unittest.TestCase):
 
 
 class PersistTests(unittest.TestCase):
-    # Записывает мультиаллельную фикстуру в одноразовую базу и проверяет повторный прогон.
     def test_round_trip_on_disposable_database(self) -> None:
         try:
             from tests.postgres_isolation import TestDatabaseNotConfigured, test_database_url
@@ -603,240 +601,176 @@ class PersistTests(unittest.TestCase):
         except TestDatabaseNotConfigured as exc:
             self.skipTest(str(exc))
         name = "genomiq_wes_wgs_ingest"
-        try:
-            _recreate_database(source, name)
-        except Exception as exc:
-            self.skipTest(f"disposable Postgres is not reachable: {exc}")
+        _recreate_database(source, name)
         url = _replace_database(source, name)
         from dbconfig import database_identity
+        from wes_wgs_schema.migrate import head_version, status
+        import psycopg
 
         identity = database_identity(url)
         self.assertNotEqual(identity[1], "5432")
         self.assertEqual(identity[2], name)
         self.assertNotEqual(identity[2], "postgres")
-        result = ingest_vcf(FIXTURES / "06_multiallelic_v42.vcf", germline="true", database_url=url)
-        _assert_not_ready(self, result, "ACCEPTED")
-        self.assertFalse(result.reused_artifact)
-        import psycopg
 
-        with psycopg.connect(url) as conn:
-            outcome = conn.execute(
-                "SELECT file_outcome, germline_assertion, contract_version FROM wes_wgs.analysis WHERE analysis_id = %s",
-                (result.analysis_id,),
-            ).fetchone()
-            self.assertEqual(outcome[0], "BLOCKED")
-            self.assertEqual(outcome[1], "true")
-            self.assertEqual(outcome[2], "1.9")
-            alleles = conn.execute(
-                """
-                SELECT allele.alt_index, allele.alt_token, allele.allele_state, record.alt_text
-                FROM wes_wgs.source_allele AS allele
-                JOIN wes_wgs.source_record AS record ON record.source_record_id = allele.source_record_id
-                ORDER BY allele.alt_index
-                """
-            ).fetchall()
-            self.assertEqual([(row[0], row[1], row[2]) for row in alleles], [(1, "G", "USABLE"), (2, "T", "USABLE")])
-            self.assertEqual(alleles[0][3], "G,T")
-            observations = conn.execute("SELECT count(*) FROM wes_wgs.observation").fetchone()[0]
-            links = conn.execute("SELECT count(*) FROM wes_wgs.normalization_link").fetchone()[0]
-            variants = conn.execute("SELECT count(*) FROM wes_wgs.normalized_variant").fetchone()[0]
-            self.assertEqual((observations, links, variants), (0, 0, 0))
-            stored_bytes = conn.execute(
-                """
-                SELECT column_name FROM information_schema.columns
-                WHERE table_schema = 'wes_wgs' AND table_name = 'source_artifact'
-                """
-            ).fetchall()
-            self.assertNotIn("payload", {row[0] for row in stored_bytes})
-            with self.assertRaises(psycopg.Error):
-                conn.execute(
-                    """
-                    UPDATE wes_wgs.source_artifact
-                    SET byte_size = byte_size
-                    WHERE source_artifact_id = %s
-                    """,
-                    (result.source_artifact_id,),
-                )
-            conn.rollback()
+        path = FIXTURES / "06_multiallelic_v42.vcf"
+        first = ingest_vcf(path, germline="true", database_url=url)
+        _assert_not_ready(self, first, "ACCEPTED")
+        self.assertFalse(first.reused_artifact)
+        self.assertIsNotNone(first.source_extraction_id)
+        self.assertIsNotNone(first.parser_execution_id)
 
-        again = ingest_vcf(FIXTURES / "06_multiallelic_v42.vcf", germline="true", database_url=url)
-        self.assertTrue(again.reused_artifact)
-        self.assertEqual(again.file_outcome, "BLOCKED")
-        self.assertEqual(again.source_artifact_id, result.source_artifact_id)
-        with psycopg.connect(url) as conn:
-            records = conn.execute(
-                "SELECT count(*) FROM wes_wgs.source_record WHERE source_artifact_id = %s",
-                (result.source_artifact_id,),
-            ).fetchone()[0]
-            analyses = conn.execute(
-                "SELECT count(*) FROM wes_wgs.analysis_source WHERE source_artifact_id = %s",
-                (result.source_artifact_id,),
-            ).fetchone()[0]
-            self.assertEqual(records, 1)
-            self.assertEqual(analyses, 2)
-
-        somatic = ingest_vcf(
-            FIXTURES / "06_multiallelic_v42.vcf",
-            germline="false",
-            database_url=url,
-        )
-        self.assertEqual(somatic.file_outcome, "REJECTED")
-        self.assertTrue(somatic.reused_artifact)
-        with psycopg.connect(url) as conn:
-            shared = conn.execute(
+        def interpretations(conn, result):
+            return conn.execute(
                 """
-                SELECT allele.allele_state
-                FROM wes_wgs.source_allele AS allele
+                SELECT allele.alt_index, allele.alt_token, i.allele_state, record.alt_text
+                FROM wes_wgs.parser_allele_interpretation AS i
+                JOIN wes_wgs.source_allele AS allele
+                  ON allele.source_allele_id = i.source_allele_id
                 JOIN wes_wgs.source_record AS record
                   ON record.source_record_id = allele.source_record_id
-                WHERE record.source_artifact_id = %s
+                WHERE i.parser_execution_id = %s
                 ORDER BY allele.alt_index
                 """,
-                (result.source_artifact_id,),
+                (result.parser_execution_id,),
             ).fetchall()
-            self.assertEqual(shared, [("USABLE",), ("USABLE",)])
-            outcomes = conn.execute(
-                """
-                SELECT analysis.file_outcome
-                FROM wes_wgs.analysis AS analysis
-                JOIN wes_wgs.analysis_source AS link ON link.analysis_id = analysis.analysis_id
-                WHERE link.source_artifact_id = %s
-                ORDER BY analysis.file_outcome
-                """,
-                (result.source_artifact_id,),
-            ).fetchall()
-            self.assertEqual(outcomes, [("BLOCKED",), ("BLOCKED",), ("REJECTED",)])
 
-        partial = _write(
-            _sample(
-                "chr1\t100\t.\tA\tG\t.\t.\t.\tGT\t0/1\n"
-                "chr1\t200\t.\tA\tC\t.\t.\t.\tGT\t0/1\n"
+        with psycopg.connect(url) as conn:
+            self.assertEqual(status(conn)["current"], head_version())
+            pointers = conn.execute(
+                """
+                SELECT germline_assertion, contract_version, selected_source_extraction_id::text,
+                       latest_parser_execution_id::text, current_evaluation_id, file_outcome
+                FROM wes_wgs.analysis WHERE analysis_id = %s
+                """,
+                (first.analysis_id,),
+            ).fetchone()
+            self.assertEqual(pointers, (
+                "true", "1.9", first.source_extraction_id, first.parser_execution_id, None, None,
+            ))
+            self.assertEqual(
+                interpretations(conn, first), [(1, "G", "USABLE", "G,T"), (2, "T", "USABLE", "G,T")]
             )
+            state = conn.execute(
+                """
+                SELECT i.record_state, i.genotype_text, e.execution_status
+                FROM wes_wgs.parser_record_interpretation AS i
+                JOIN wes_wgs.parser_execution AS e USING (parser_execution_id)
+                WHERE i.parser_execution_id = %s
+                """,
+                (first.parser_execution_id,),
+            ).fetchone()
+            self.assertEqual(state, ("USABLE", "1/2", "completed"))
+            column_names = conn.execute(
+                """
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'wes_wgs'
+                  AND table_name IN ('source_artifact', 'source_record', 'source_allele')
+                  AND column_name IN ('payload', 'record_state', 'allele_state', 'genotype_text')
+                """
+            ).fetchall()
+            self.assertEqual(column_names, [])
+            with self.assertRaises(psycopg.Error):
+                with conn.transaction():
+                    conn.execute(
+                        "UPDATE wes_wgs.source_artifact SET byte_size = byte_size WHERE source_artifact_id = %s",
+                        (first.source_artifact_id,),
+                    )
+
+        again = ingest_vcf(path, germline="true", database_url=url)
+        rejected = ingest_vcf(path, germline="false", database_url=url)
+        self.assertTrue(again.reused_artifact)
+        self.assertTrue(rejected.reused_artifact)
+        self.assertEqual(again.file_outcome, "BLOCKED")
+        self.assertEqual(rejected.file_outcome, "REJECTED")
+        self.assertEqual(
+            {first.source_artifact_id, again.source_artifact_id, rejected.source_artifact_id},
+            {first.source_artifact_id},
         )
+        self.assertEqual(
+            {first.source_extraction_id, again.source_extraction_id, rejected.source_extraction_id},
+            {first.source_extraction_id},
+        )
+        self.assertEqual(len({first.analysis_id, again.analysis_id, rejected.analysis_id}), 3)
+        self.assertEqual(len({first.parser_execution_id, again.parser_execution_id, rejected.parser_execution_id}), 3)
+        with psycopg.connect(url) as conn:
+            self.assertEqual(
+                interpretations(conn, first), [(1, "G", "USABLE", "G,T"), (2, "T", "USABLE", "G,T")]
+            )
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.source_record WHERE source_artifact_id = %s",
+                (first.source_artifact_id,),
+            ).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.analysis_source WHERE source_artifact_id = %s",
+                (first.source_artifact_id,),
+            ).fetchone()[0], 3)
+            self.assertEqual(conn.execute(
+                "SELECT germline_assertion FROM wes_wgs.analysis WHERE analysis_id = %s",
+                (rejected.analysis_id,),
+            ).fetchone()[0], "false")
+
+        partial = _write(_sample(
+            "chr1\t100\t.\tA\tG\t.\t.\t.\tGT\t0/1\n"
+            "chr1\t200\t.\tA\tC\t.\t.\t.\tGT\t0/1\n"
+        ))
+        self.addCleanup(partial.unlink, missing_ok=True)
 
         def fail(_count: int) -> None:
             raise RuntimeError("batch failed")
 
         with self.assertRaises(IngestError) as interrupted:
-            ingest_vcf(
-                partial,
-                germline="true",
-                database_url=url,
-                batch_size=1,
-                cleanup_on_interrupt=False,
-                on_batch=fail,
-            )
+            ingest_vcf(partial, germline="true", database_url=url, batch_size=1,
+                       cleanup_on_interrupt=False, on_batch=fail)
         self.assertEqual(interrupted.exception.code, "INGEST_INTERRUPTED")
         self.assertNotIn("0/1", interrupted.exception.message)
         with psycopg.connect(url) as conn:
-            pending = conn.execute(
-                "SELECT file_outcome FROM wes_wgs.analysis WHERE analysis_id = %s",
-                (interrupted.exception.analysis_id,),
+            failed_id, artifact_id = conn.execute(
+                """
+                SELECT source_extraction_id::text, source_artifact_id::text
+                FROM wes_wgs.source_extraction WHERE extraction_status = 'failed'
+                """
             ).fetchone()
-            self.assertIsNotNone(pending)
-            self.assertIsNone(pending[0])
-            provisional = conn.execute(
-                """
-                SELECT record.line_number, record.record_state, allele.allele_state
-                FROM wes_wgs.source_record AS record
-                JOIN wes_wgs.source_allele AS allele
-                  ON allele.source_record_id = record.source_record_id
-                JOIN wes_wgs.analysis_source AS link
-                  ON link.source_artifact_id = record.source_artifact_id
-                WHERE link.analysis_id = %s
-                """,
-                (interrupted.exception.analysis_id,),
-            ).fetchall()
-            self.assertEqual(len(provisional), 1)
-            self.assertEqual(provisional[0][1], "NOT_ASSESSED")
-            self.assertEqual(provisional[0][2], "NOT_ASSESSED")
-            allele_id = conn.execute(
-                """
-                SELECT allele.source_allele_id
-                FROM wes_wgs.source_allele AS allele
-                JOIN wes_wgs.source_record AS record
-                  ON record.source_record_id = allele.source_record_id
-                JOIN wes_wgs.analysis_source AS link
-                  ON link.source_artifact_id = record.source_artifact_id
-                WHERE link.analysis_id = %s
-                """,
-                (interrupted.exception.analysis_id,),
-            ).fetchone()[0]
-            with self.assertRaises(psycopg.Error) as blocked_link:
-                with conn.transaction():
-                    variant_id = conn.execute(
-                        """
-                        INSERT INTO wes_wgs.normalized_variant (
-                            normalized_variant_id, reference_build, contig, position,
-                            ref_allele, alt_allele
-                        )
-                        VALUES (%s, 'GRCh38', 'chr1', 100, 'A', 'G')
-                        RETURNING normalized_variant_id
-                        """,
-                        (str(uuid.uuid4()),),
-                    ).fetchone()[0]
-                    conn.execute(
-                        """
-                        INSERT INTO wes_wgs.normalization_link (
-                            normalization_link_id, source_allele_id, normalized_variant_id,
-                            reference_build, method_name, method_version, normalization_status
-                        )
-                        VALUES (%s, %s, %s, 'GRCh38', 'tim-56-probe', '0', 'SUCCEEDED')
-                        """,
-                        (str(uuid.uuid4()), allele_id, variant_id),
-                    )
-            self.assertIn("usable", str(blocked_link.exception).lower())
-            conn.rollback()
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.source_record WHERE source_extraction_id = %s",
+                (failed_id,),
+            ).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.parser_execution WHERE source_extraction_id = %s",
+                (failed_id,),
+            ).fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.analysis_source WHERE source_artifact_id = %s",
+                (artifact_id,),
+            ).fetchone()[0], 0)
 
         recovered = ingest_vcf(partial, germline="true", database_url=url, batch_size=1)
         _assert_not_ready(self, recovered, "ACCEPTED")
         self.assertTrue(recovered.reused_artifact)
+        self.assertEqual(recovered.source_artifact_id, artifact_id)
+        self.assertNotEqual(recovered.source_extraction_id, failed_id)
         with psycopg.connect(url) as conn:
-            rows = conn.execute(
-                """
-                SELECT record.line_number, record.record_state, allele.alt_index, allele.allele_state
-                FROM wes_wgs.source_record AS record
-                JOIN wes_wgs.source_allele AS allele
-                  ON allele.source_record_id = record.source_record_id
-                WHERE record.source_artifact_id = %s
-                ORDER BY record.line_number, allele.alt_index
-                """,
-                (recovered.source_artifact_id,),
-            ).fetchall()
-            self.assertEqual(len(rows), 2)
-            self.assertEqual([row[0] for row in rows], sorted({row[0] for row in rows}))
-            self.assertTrue(all(row[1] == "USABLE" and row[3] == "USABLE" for row in rows))
-            outcomes = conn.execute(
-                """
-                SELECT analysis.file_outcome
-                FROM wes_wgs.analysis AS analysis
-                JOIN wes_wgs.analysis_source AS link ON link.analysis_id = analysis.analysis_id
-                WHERE link.source_artifact_id = %s
-                """,
-                (recovered.source_artifact_id,),
-            ).fetchall()
-            self.assertEqual(outcomes, [("BLOCKED",)])
+            self.assertEqual(conn.execute(
+                "SELECT extraction_status FROM wes_wgs.source_extraction WHERE source_extraction_id = %s",
+                (failed_id,),
+            ).fetchone()[0], "failed")
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.parser_record_interpretation WHERE parser_execution_id = %s",
+                (recovered.parser_execution_id,),
+            ).fetchone()[0], 2)
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.parser_allele_interpretation WHERE parser_execution_id = %s AND allele_state = 'USABLE'",
+                (recovered.parser_execution_id,),
+            ).fetchone()[0], 2)
 
         cleaned = _write(_sample("chr1\t300\t.\tA\tN\t.\t.\t.\tGT\t0/1\n"))
+        self.addCleanup(cleaned.unlink, missing_ok=True)
+        with psycopg.connect(url) as conn:
+            before = conn.execute("SELECT count(*) FROM wes_wgs.source_artifact").fetchone()[0]
         with self.assertRaises(IngestError) as removed:
-            ingest_vcf(
-                cleaned,
-                germline="true",
-                database_url=url,
-                batch_size=1,
-                on_batch=fail,
-            )
+            ingest_vcf(cleaned, germline="true", database_url=url, batch_size=1, on_batch=fail)
         self.assertEqual(removed.exception.code, "INGEST_INTERRUPTED")
         with psycopg.connect(url) as conn:
-            leftover = conn.execute(
-                "SELECT file_outcome FROM wes_wgs.analysis WHERE analysis_id = %s",
-                (removed.exception.analysis_id,),
-            ).fetchone()
-            self.assertIsNone(leftover)
-            usable = conn.execute(
-                "SELECT count(*) FROM wes_wgs.source_allele WHERE allele_state = 'USABLE' AND alt_token = 'N'"
-            ).fetchone()[0]
-            self.assertEqual(usable, 0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM wes_wgs.source_artifact").fetchone()[0], before)
         restored = ingest_vcf(cleaned, germline="true", database_url=url)
         _assert_not_ready(self, restored, "ACCEPTED")
         self.assertFalse(restored.reused_artifact)
@@ -845,7 +779,7 @@ class PersistTests(unittest.TestCase):
             target.write_bytes(target.read_bytes() + b"\n")
 
         changed = _write(_sample("chr1\t400\t.\tA\tG\t.\t.\t.\tGT\t0/1\n"))
-        before = None
+        self.addCleanup(changed.unlink, missing_ok=True)
         with psycopg.connect(url) as conn:
             before = conn.execute("SELECT count(*) FROM wes_wgs.source_artifact").fetchone()[0]
         with self.assertRaises(IngestError) as moved:
@@ -853,12 +787,48 @@ class PersistTests(unittest.TestCase):
         self.assertEqual(moved.exception.code, "INGEST_SOURCE_CHANGED")
         self.assertNotIn("Patient", moved.exception.message)
         with psycopg.connect(url) as conn:
-            after = conn.execute("SELECT count(*) FROM wes_wgs.source_artifact").fetchone()[0]
-            self.assertEqual(after, before)
-            pending_outcomes = conn.execute(
-                "SELECT count(*) FROM wes_wgs.analysis WHERE file_outcome IS NULL"
-            ).fetchone()[0]
-            self.assertEqual(pending_outcomes, 0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM wes_wgs.source_artifact").fetchone()[0], before)
+            # Structural ingestion never adopts an evaluation or produces a
+            # normalized variant, observation, or clinical outcome.
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM wes_wgs.analysis WHERE file_outcome IS NOT NULL OR current_evaluation_id IS NOT NULL"
+            ).fetchone()[0], 0)
+            for table in (
+                "normalized_variant", "normalization_link", "observation",
+                "analysis_acceptance_evaluation", "adoption_request",
+            ):
+                self.assertEqual(conn.execute(f"SELECT count(*) FROM wes_wgs.{table}").fetchone()[0], 0)
+
+        # Early rejection has durable provenance but never a fabricated
+        # extraction or parser execution. Header-only VCF has a sealed empty
+        # extraction and a completed parser execution.
+        invalid = _write("this is not a VCF\n")
+        self.addCleanup(invalid.unlink, missing_ok=True)
+        with self.assertRaises(IngestError) as unsupported:
+            ingest_vcf(invalid, germline="true", database_url=url)
+        self.assertEqual(unsupported.exception.code, "INGEST_UNSUPPORTED_REJECTION")
+        wrong_type = invalid.with_suffix(".bam")
+        wrong_type.write_bytes(invalid.read_bytes())
+        self.addCleanup(wrong_type.unlink, missing_ok=True)
+        invalid_result = ingest_vcf(wrong_type, germline="true", database_url=url)
+        self.assertEqual(invalid_result.file_outcome, "REJECTED")
+        self.assertIsNotNone(invalid_result.file_level_rejection_id)
+        self.assertIsNone(invalid_result.source_extraction_id)
+        self.assertIsNone(invalid_result.parser_execution_id)
+        empty = _write(_sample(""))
+        self.addCleanup(empty.unlink, missing_ok=True)
+        empty_result = ingest_vcf(empty, germline="true", database_url=url)
+        self.assertEqual(empty_result.file_outcome, "REJECTED")
+        self.assertIsNotNone(empty_result.source_extraction_id)
+        self.assertIsNotNone(empty_result.parser_execution_id)
+        with psycopg.connect(url) as conn:
+            for result, code in (
+                (invalid_result, "VCF_NOT_VCF"), (empty_result, "VCF_NO_DATA_RECORDS"),
+            ):
+                self.assertEqual(conn.execute(
+                    "SELECT rejection_code FROM wes_wgs.file_level_rejection WHERE file_level_rejection_id = %s",
+                    (result.file_level_rejection_id,),
+                ).fetchone(), (code,))
 
 
 if __name__ == "__main__":

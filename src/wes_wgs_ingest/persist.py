@@ -1,16 +1,9 @@
-"""Persist a streamed VCF into the TIM-54 ``wes_wgs`` schema.
+"""Compatibility entry point for source extraction and parser execution.
 
-Batches commit provisional rows whose allele state is ``NOT_ASSESSED`` and
-whose analysis outcome is null. Those rows cannot take a successful
-normalization link. One later transaction publishes the structural states and
-the file outcome together.
-
-An interrupted import is replaced on retry. The artifact checksum is not
-updated. Independent batch commits are not one atomic load of the file.
-``normalized_variant``, ``normalization_link``, and ``observation`` are not
-written.
+Source rows are immutable. Parser states belong to an analysis-scoped
+execution. The returned file_outcome is the inspection, not an adopted
+clinical outcome; validation, evaluation and adoption remain separate.
 """
-
 from __future__ import annotations
 
 import uuid
@@ -18,13 +11,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dbconfig import database_identity, wes_wgs_database_url
+from wes_wgs_ingest.execute import run_parser, select_sealed_extraction
+from wes_wgs_ingest.extract import publish_extraction, publish_rejection
 from wes_wgs_ingest.model import Finding, IngestError
-from wes_wgs_ingest.parse import CONTRACT_ID, CONTRACT_VERSION, ParseSession
+from wes_wgs_ingest.parse import (
+    CONTRACT_ID, CONTRACT_VERSION, ParseSession, classify_germline_assertion, fingerprint,
+)
 from wes_wgs_schema.migrate import upgrade
+from wes_wgs_schema.repository import insert_analysis, insert_analysis_source
 
-PROFILE_VERSION = "tim-56/1.8"
 _BATCH = 200
-_PROVISIONAL = "NOT_ASSESSED"
 
 
 @dataclass
@@ -32,7 +28,7 @@ class IngestResult:
     analysis_id: str
     source_artifact_id: str
     subject_id: str
-    file_outcome: str
+    file_outcome: str | None
     structural_outcome: str | None
     complete: bool
     findings: tuple[Finding, ...]
@@ -52,6 +48,9 @@ class IngestResult:
     normalized_allele_count: int = 0
     contract_id: str = CONTRACT_ID
     contract_version: str = CONTRACT_VERSION
+    source_extraction_id: str | None = None
+    parser_execution_id: str | None = None
+    file_level_rejection_id: str | None = None
 
     def codes(self) -> list[str]:
         return [item.code for item in self.findings]
@@ -68,461 +67,149 @@ def ingest_vcf(
     cleanup_on_interrupt: bool = True,
     identity_hook=None,
 ) -> IngestResult:
-    """Stream ``path`` into the WES/WGS database named by ``database_url``.
+    """Import source identity then parse one fresh analysis on the current schema.
 
-    ``database_url`` defaults to ``WES_WGS_DATABASE_URL``. There is no fallback
-    to the knowledge database, ``DATABASE_URL``, or the gateway database.
-    ``cleanup_on_interrupt`` removes an unpublished import after a handled
-    failure. A crash before that cleanup leaves a null outcome; the next call
-    for the same checksum replaces those rows instead of appending.
+    The legacy true/false argument is translated to the external assertion.
+    An interrupted extraction rolls back unless cleanup_on_interrupt is false;
+    in that case a failed, unselected extraction is retained for audit. Batches
+    are progress notifications, not commits of provisional interpretations.
+    A retry may share the artifact or sealed extraction, never the analysis.
     """
     url = _require_url(database_url)
     if batch_size < 1:
         raise IngestError("INGEST_BATCH", "batch_size must be at least 1")
-    session = ParseSession(Path(path), germline=germline, identity_hook=identity_hook)
-    session.set_retain_records(False)
+    path = Path(path)
+    assertion = f"germline={germline}" if germline in {"true", "false"} else germline
+    germline_class, germline_text = classify_germline_assertion(assertion)
     import psycopg
 
+    session = ParseSession(
+        path, germline=germline_class, germline_text=germline_text,
+        identity_hook=identity_hook,
+    )
     analysis_id = str(uuid.uuid4())
     subject = subject_id or str(uuid.uuid4())
     try:
+        session.set_retain_records(False)
+        inspection = session.finish()
+        _check_identity(path, inspection)
+        last_notified = 0
+
+        def progress(count: int, finished: bool) -> None:
+            nonlocal last_notified
+            if on_batch is not None and count > last_notified and (
+                finished or count % batch_size == 0
+            ):
+                last_notified = count
+                on_batch(count)
+
+        interrupted = False
+        extraction_id = execution_id = rejection_id = None
         with psycopg.connect(url) as conn:
             upgrade(conn)
-            lock_key = _lock_key(session.content_sha256)
-            conn.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
-            try:
-                return _ingest_connection(
-                    conn,
-                    session,
-                    analysis_id=analysis_id,
-                    subject_id=subject,
-                    filename=Path(path).name,
-                    batch_size=batch_size,
-                    on_batch=on_batch,
-                    cleanup_on_interrupt=cleanup_on_interrupt,
-                )
-            finally:
-                conn.rollback()
-                conn.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+            with conn.transaction():
+                # Serialize legacy calls for the same content; the extraction
+                # writer also locks the artifact against other writers.
+                key = int(inspection.content_sha256[:16], 16)
+                if key >= 2**63:
+                    key -= 2**64
+                conn.execute("SELECT pg_advisory_xact_lock(%s)", (key,))
+                previous = conn.execute(
+                    "SELECT 1 FROM wes_wgs.source_artifact WHERE content_sha256 = %s",
+                    (inspection.content_sha256,),
+                ).fetchone()
+                reused = previous is not None
+
+                if not session.header.shape_ok:
+                    # Only the durable rejection catalog may be recorded.
+                    code = next((code for code in inspection.codes() if code in {
+                        "VCF_NOT_VCF", "VCF_HEADER_COLUMNS",
+                    }), None)
+                    if code is None:
+                        raise IngestError(
+                            "INGEST_UNSUPPORTED_REJECTION",
+                            "The current schema cannot persist this early rejection.",
+                        )
+                    artifact_id, rejection_id = publish_rejection(conn, session, code)
+                else:
+                    extraction = publish_extraction(
+                        conn, path, germline_assertion=assertion,
+                        progress=progress if on_batch is not None else None,
+                        retain_interrupted=not cleanup_on_interrupt,
+                    )
+                    artifact_id = extraction.source_artifact_id
+                    if (extraction.content_sha256, extraction.byte_size) != (
+                        inspection.content_sha256, inspection.byte_size
+                    ):
+                        raise _source_changed()
+                    reused = reused or extraction.reused
+                    extraction_id = extraction.source_extraction_id
+                    interrupted = extraction.extraction_status == "failed"
+                    if not interrupted and extraction.record_count == 0 and (
+                        "VCF_NO_DATA_RECORDS" in inspection.codes()
+                    ):
+                        _, rejection_id = publish_rejection(
+                            conn, session, "VCF_NO_DATA_RECORDS"
+                        )
+                _check_identity(path, inspection)
+                if not interrupted:
+                    conn.execute(
+                        "INSERT INTO wes_wgs.subject (subject_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                        (subject,),
+                    )
+                    insert_analysis(
+                        conn, analysis_id, subject, contract_id=CONTRACT_ID,
+                        contract_version=CONTRACT_VERSION, germline_assertion=germline_class,
+                    )
+                    insert_analysis_source(conn, analysis_id, artifact_id, original_filename=path.name)
+                    if extraction_id is not None:
+                        select_sealed_extraction(conn, analysis_id, extraction_id)
+                        parsed = run_parser(conn, analysis_id, path, germline_text=germline_text)
+                        if parsed.execution_status != "completed":
+                            raise IngestError(
+                                "INGEST_INTERRUPTED", "The parser execution did not complete."
+                            )
+                        execution_id = parsed.parser_execution_id
+                    _check_identity(path, inspection)
+            # If retention was requested, commit the failed extraction alone.
+        if interrupted:
+            raise IngestError("INGEST_INTERRUPTED", "Extraction interrupted before sealing.")
+        return IngestResult(
+            analysis_id=analysis_id, source_artifact_id=artifact_id, subject_id=subject,
+            file_outcome=inspection.file_outcome, structural_outcome=inspection.structural_outcome,
+            complete=inspection.complete, findings=inspection.findings,
+            content_sha256=inspection.content_sha256, byte_size=inspection.byte_size,
+            parsed_records=inspection.parsed_records, allele_count=inspection.allele_count,
+            vcf_version=inspection.vcf_version, declared_build=inspection.declared_build,
+            reused_artifact=reused, max_buffer=inspection.max_buffer,
+            reference_status=inspection.reference_status,
+            source_extraction_id=extraction_id, parser_execution_id=execution_id,
+            file_level_rejection_id=rejection_id,
+        )
     except IngestError:
         raise
     except Exception as exc:
+        # Never publish raw VCF or connection data in the CLI error.
         raise IngestError(
             "INGEST_INTERRUPTED",
-            f"Ingestion stopped before a terminal file outcome ({type(exc).__name__}).",
-            analysis_id=analysis_id,
+            f"Ingestion stopped before a complete import ({type(exc).__name__}).",
         ) from exc
     finally:
         session.close()
 
 
-def _ingest_connection(
-    conn,
-    session: ParseSession,
-    *,
-    analysis_id,
-    subject_id,
-    filename,
-    batch_size,
-    on_batch,
-    cleanup_on_interrupt,
-):
-    artifact_id, mode = _prepare_artifact(conn, session, analysis_id, subject_id, filename)
-    try:
-        if mode == "reuse":
-            for _view in session.records():
-                pass
-            inspection = session.finish()
-            if not inspection.source_identity_matches or inspection.file_outcome is None:
-                _drop_null_analyses(conn, artifact_id)
-                conn.commit()
-                raise IngestError(
-                    "INGEST_SOURCE_CHANGED",
-                    "The file bytes changed between the checksum read and the parse read. "
-                    "The completed artifact was left unchanged.",
-                    analysis_id=analysis_id,
-                )
-            conn.execute(
-                "UPDATE wes_wgs.analysis SET file_outcome = %s WHERE analysis_id = %s",
-                (inspection.file_outcome, analysis_id),
-            )
-            conn.commit()
-            return _result(session, inspection, analysis_id, artifact_id, subject_id, reused=True)
-        batch = []
-        for view in session.records():
-            batch.append(view)
-            if len(batch) >= batch_size:
-                _insert_records(conn, artifact_id, batch)
-                conn.commit()
-                batch.clear()
-                if on_batch is not None:
-                    on_batch(session.parsed_records)
-        if batch:
-            _insert_records(conn, artifact_id, batch)
-            conn.commit()
-            batch.clear()
-            if on_batch is not None:
-                on_batch(session.parsed_records)
-        inspection = session.finish()
-        if not inspection.source_identity_matches or inspection.file_outcome is None:
-            _discard_unpublished(conn, artifact_id)
-            conn.commit()
-            raise IngestError(
-                "INGEST_SOURCE_CHANGED",
-                "The file bytes changed between the checksum read and the parse read. "
-                "The unpublished rows were removed.",
-                analysis_id=analysis_id,
-            )
-        _publish(conn, artifact_id, session.publication_plan(), inspection.file_outcome, analysis_id)
-        conn.commit()
-    except IngestError:
-        conn.rollback()
-        raise
-    except Exception as exc:
-        conn.rollback()
-        if cleanup_on_interrupt:
-            try:
-                if mode == "reuse":
-                    _drop_null_analyses(conn, artifact_id)
-                else:
-                    _discard_unpublished(conn, artifact_id)
-                conn.commit()
-            except Exception:
-                conn.rollback()
-        raise IngestError(
-            "INGEST_INTERRUPTED",
-            f"Ingestion stopped before a terminal file outcome ({type(exc).__name__}).",
-            analysis_id=analysis_id,
-        ) from exc
-    return _result(session, inspection, analysis_id, artifact_id, subject_id, reused=mode != "fresh")
+def _check_identity(path, inspection) -> None:
+    if not inspection.source_identity_matches or fingerprint(path) != (
+        inspection.content_sha256, inspection.byte_size
+    ):
+        raise _source_changed()
 
 
-def _prepare_artifact(conn, session: ParseSession, analysis_id: str, subject_id: str, filename: str):
-    existing = conn.execute(
-        """
-        SELECT source_artifact_id
-        FROM wes_wgs.source_artifact
-        WHERE content_sha256 = %s
-        """,
-        (session.content_sha256,),
-    ).fetchone()
-    if existing is None:
-        artifact_id = str(uuid.uuid4())
-        _insert_subject(conn, subject_id)
-        _insert_analysis(conn, analysis_id, subject_id, session.germline)
-        conn.execute(
-            """
-            INSERT INTO wes_wgs.source_artifact (
-                source_artifact_id, content_sha256, byte_size, vcf_version,
-                declared_build, ingestion_profile_version
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-            """,
-            (
-                artifact_id,
-                session.content_sha256,
-                session.byte_size,
-                session.header.version,
-                session.header.declared_build,
-                PROFILE_VERSION,
-            ),
-        )
-        _insert_link(conn, analysis_id, artifact_id, filename)
-        conn.commit()
-        return artifact_id, "fresh"
-
-    artifact_id = str(existing[0])
-    _refuse_downstream(conn, artifact_id)
-    completed = conn.execute(
-        """
-        SELECT 1
-        FROM wes_wgs.analysis_source AS link
-        JOIN wes_wgs.analysis AS analysis ON analysis.analysis_id = link.analysis_id
-        WHERE link.source_artifact_id = %s
-          AND analysis.file_outcome IS NOT NULL
-        """,
-        (artifact_id,),
-    ).fetchone()
-    if completed is not None:
-        _drop_null_analyses(conn, artifact_id)
-        _insert_subject(conn, subject_id)
-        _insert_analysis(conn, analysis_id, subject_id, session.germline)
-        _insert_link(conn, analysis_id, artifact_id, filename)
-        conn.commit()
-        return artifact_id, "reuse"
-    _wipe_children(conn, artifact_id)
-    _insert_subject(conn, subject_id)
-    _insert_analysis(conn, analysis_id, subject_id, session.germline)
-    _insert_link(conn, analysis_id, artifact_id, filename)
-    conn.commit()
-    return artifact_id, "reload"
-
-
-def _refuse_downstream(conn, artifact_id: str) -> None:
-    linked = conn.execute(
-        """
-        SELECT 1
-        FROM wes_wgs.normalization_link AS link
-        JOIN wes_wgs.source_allele AS allele
-          ON allele.source_allele_id = link.source_allele_id
-        JOIN wes_wgs.source_record AS record
-          ON record.source_record_id = allele.source_record_id
-        WHERE record.source_artifact_id = %s
-        UNION ALL
-        SELECT 1
-        FROM wes_wgs.observation AS observation
-        JOIN wes_wgs.source_allele AS allele
-          ON allele.source_allele_id = observation.source_allele_id
-        JOIN wes_wgs.source_record AS record
-          ON record.source_record_id = allele.source_record_id
-        WHERE record.source_artifact_id = %s
-        """,
-        (artifact_id, artifact_id),
-    ).fetchone()
-    if linked is not None:
-        raise IngestError(
-            "INGEST_RECOVERY_BLOCKED",
-            "This artifact already has a normalization link or an observation. "
-            "The unpublished rows were not changed.",
-        )
-
-
-def _drop_null_analyses(conn, artifact_id: str) -> None:
-    """Remove analyses that never received a file outcome. Records stay."""
-    rows = conn.execute(
-        """
-        SELECT link.analysis_id
-        FROM wes_wgs.analysis_source AS link
-        JOIN wes_wgs.analysis AS analysis ON analysis.analysis_id = link.analysis_id
-        WHERE link.source_artifact_id = %s
-          AND analysis.file_outcome IS NULL
-        """,
-        (artifact_id,),
-    ).fetchall()
-    ids = [row[0] for row in rows]
-    if not ids:
-        return
-    conn.execute("DELETE FROM wes_wgs.analysis_source WHERE analysis_id = ANY(%s)", (ids,))
-    conn.execute("DELETE FROM wes_wgs.analysis WHERE analysis_id = ANY(%s)", (ids,))
-
-
-def _discard_unpublished(conn, artifact_id: str) -> None:
-    _wipe_children(conn, artifact_id)
-    remaining = conn.execute(
-        "SELECT 1 FROM wes_wgs.analysis_source WHERE source_artifact_id = %s",
-        (artifact_id,),
-    ).fetchone()
-    if remaining is None:
-        conn.execute(
-            "DELETE FROM wes_wgs.source_artifact WHERE source_artifact_id = %s",
-            (artifact_id,),
-        )
-
-
-def _wipe_children(conn, artifact_id: str) -> None:
-    _refuse_downstream(conn, artifact_id)
-    completed = conn.execute(
-        """
-        SELECT 1
-        FROM wes_wgs.analysis_source AS link
-        JOIN wes_wgs.analysis AS analysis ON analysis.analysis_id = link.analysis_id
-        WHERE link.source_artifact_id = %s
-          AND analysis.file_outcome IS NOT NULL
-        """,
-        (artifact_id,),
-    ).fetchone()
-    if completed is not None:
-        raise IngestError(
-            "INGEST_RECOVERY_BLOCKED",
-            "A completed analysis already uses this artifact. Its records were not removed.",
-        )
-    conn.execute(
-        """
-        DELETE FROM wes_wgs.source_allele
-        WHERE source_record_id IN (
-            SELECT source_record_id
-            FROM wes_wgs.source_record
-            WHERE source_artifact_id = %s
-        )
-        """,
-        (artifact_id,),
+def _source_changed() -> IngestError:
+    return IngestError(
+        "INGEST_SOURCE_CHANGED",
+        "The file bytes changed during import. Uncommitted rows were removed.",
     )
-    conn.execute(
-        "DELETE FROM wes_wgs.source_record WHERE source_artifact_id = %s",
-        (artifact_id,),
-    )
-    incomplete = conn.execute(
-        """
-        SELECT link.analysis_id
-        FROM wes_wgs.analysis_source AS link
-        JOIN wes_wgs.analysis AS analysis ON analysis.analysis_id = link.analysis_id
-        WHERE link.source_artifact_id = %s
-          AND analysis.file_outcome IS NULL
-        """,
-        (artifact_id,),
-    ).fetchall()
-    ids = [row[0] for row in incomplete]
-    if ids:
-        conn.execute(
-            "DELETE FROM wes_wgs.analysis_source WHERE analysis_id = ANY(%s)",
-            (ids,),
-        )
-        conn.execute("DELETE FROM wes_wgs.analysis WHERE analysis_id = ANY(%s)", (ids,))
-
-
-def _publish(conn, artifact_id: str, plan, file_outcome: str, analysis_id: str) -> None:
-    record_rows = [(state, artifact_id, line_number) for line_number, state, _alleles in plan]
-    allele_rows = [
-        (state, artifact_id, line_number, index)
-        for line_number, _record_state, alleles in plan
-        for index, state in alleles
-    ]
-    if record_rows:
-        conn.cursor().executemany(
-            """
-            UPDATE wes_wgs.source_record
-            SET record_state = %s
-            WHERE source_artifact_id = %s
-              AND line_number = %s
-            """,
-            record_rows,
-        )
-    if allele_rows:
-        conn.cursor().executemany(
-            """
-            UPDATE wes_wgs.source_allele AS allele
-            SET allele_state = %s
-            FROM wes_wgs.source_record AS record
-            WHERE record.source_record_id = allele.source_record_id
-              AND record.source_artifact_id = %s
-              AND record.line_number = %s
-              AND allele.alt_index = %s
-            """,
-            allele_rows,
-        )
-    conn.execute(
-        "UPDATE wes_wgs.analysis SET file_outcome = %s WHERE analysis_id = %s",
-        (file_outcome, analysis_id),
-    )
-
-
-def _insert_records(conn, artifact_id: str, records) -> None:
-    record_rows = []
-    allele_rows = []
-    for record in records:
-        record_id = str(uuid.uuid4())
-        record_rows.append(
-            (
-                record_id,
-                artifact_id,
-                record.line_number,
-                record.retention,
-                record.chrom,
-                record.pos_text,
-                record.id_text,
-                record.ref_text,
-                record.alt_text,
-                record.qual_text,
-                record.filter_text,
-                record.info_text,
-                record.format_text,
-                record.sample_text,
-                record.retained_line,
-                _PROVISIONAL,
-                record.gt_key_disposition,
-                record.genotype_state,
-                record.genotype_text,
-            )
-        )
-        for allele in record.alleles:
-            if not allele.storable:
-                continue
-            allele_rows.append(
-                (str(uuid.uuid4()), record_id, allele.alt_index, allele.token, _PROVISIONAL)
-            )
-    conn.cursor().executemany(
-        """
-        INSERT INTO wes_wgs.source_record (
-            source_record_id, source_artifact_id, line_number, retention,
-            chrom, pos_text, id_text, ref_text, alt_text, qual_text, filter_text,
-            info_text, format_text, sample_text, retained_line, record_state,
-            gt_key_disposition, genotype_state, genotype_text
-        )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        record_rows,
-    )
-    if allele_rows:
-        conn.cursor().executemany(
-            """
-            INSERT INTO wes_wgs.source_allele (
-                source_allele_id, source_record_id, alt_index, alt_token, allele_state
-            )
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            allele_rows,
-        )
-
-
-def _insert_subject(conn, subject_id: str) -> None:
-    conn.execute(
-        "INSERT INTO wes_wgs.subject (subject_id) VALUES (%s) ON CONFLICT DO NOTHING",
-        (subject_id,),
-    )
-
-
-def _insert_analysis(conn, analysis_id: str, subject_id: str, germline: str) -> None:
-    conn.execute(
-        """
-        INSERT INTO wes_wgs.analysis (
-            analysis_id, subject_id, contract_id, contract_version,
-            germline_assertion, file_outcome
-        )
-        VALUES (%s, %s, %s, %s, %s, NULL)
-        """,
-        (analysis_id, subject_id, CONTRACT_ID, CONTRACT_VERSION, germline),
-    )
-
-
-def _insert_link(conn, analysis_id: str, artifact_id: str, filename: str) -> None:
-    conn.execute(
-        """
-        INSERT INTO wes_wgs.analysis_source (analysis_id, source_artifact_id, original_filename)
-        VALUES (%s, %s, %s)
-        """,
-        (analysis_id, artifact_id, filename),
-    )
-
-
-def _result(session, inspection, analysis_id, artifact_id, subject_id, *, reused: bool) -> IngestResult:
-    return IngestResult(
-        analysis_id=analysis_id,
-        source_artifact_id=artifact_id,
-        subject_id=subject_id,
-        file_outcome=inspection.file_outcome,
-        structural_outcome=inspection.structural_outcome,
-        complete=inspection.complete,
-        findings=inspection.findings,
-        content_sha256=session.content_sha256,
-        byte_size=session.byte_size,
-        parsed_records=inspection.parsed_records,
-        allele_count=inspection.allele_count,
-        vcf_version=inspection.vcf_version,
-        declared_build=inspection.declared_build,
-        reused_artifact=reused,
-        max_buffer=inspection.max_buffer,
-        reference_status=inspection.reference_status,
-        normalization_status=inspection.normalization_status,
-        analysis_ready=inspection.analysis_ready,
-        source_identity_matches=inspection.source_identity_matches,
-    )
-
-
-def _lock_key(checksum: str) -> int:
-    value = int(checksum[:16], 16)
-    if value >= 2**63:
-        value -= 2**64
-    return value
 
 
 def _require_url(database_url: str | None) -> str:
