@@ -184,7 +184,7 @@ class TrustedWriterAcceptanceTest(unittest.TestCase):
                 jsonb_populate_record(NULL::wes_wgs.normalization_request_v2, %s::jsonb),
                 jsonb_populate_record(NULL::wes_wgs.normalization_attempt_v2, %s::jsonb)
             )
-        """, tuple(json.dumps(v, default=lambda x: "\\\\x" + x.hex() if isinstance(x, bytes) else str(x)) for v in (semantic, context, request, attempt))).fetchone()
+        """, tuple(json.dumps(v, default=lambda x: "\\x" + x.hex() if isinstance(x, bytes) else str(x)) for v in (semantic, context, request, attempt))).fetchone()
 
     def test_valid_parser_source_reference_lineage_and_replay(self):
         import psycopg
