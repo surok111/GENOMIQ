@@ -56,7 +56,9 @@ BEGIN
     VALUES
         (p_semantic.semantic_key, p_semantic.profile, p_semantic.sequence_sha256,
          p_semantic.start_interbase, p_semantic.end_interbase, p_semantic.replacement)
-    ON CONFLICT ON CONSTRAINT semantic_edit_v1_pkey DO NOTHING;
+    -- The semantic digest and tuple are both unique; under concurrent inserts
+    -- PostgreSQL may detect either index first, so handle every uniqueness conflict.
+    ON CONFLICT DO NOTHING;
 
     SELECT * INTO STRICT stored_semantic
       FROM wes_wgs.semantic_edit_v1
