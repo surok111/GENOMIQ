@@ -49,7 +49,14 @@ class NormalizationV2MigrationTest(unittest.TestCase):
 
         with psycopg.connect(self.url) as conn:
             applied = upgrade(conn)
-            self.assertEqual(applied[-1], "0007_gn_edit_v2_persistence")
+            self.assertEqual(applied[-1], "0008_p5_03_trusted_writer")
+            writer = conn.execute("""
+                SELECT p.prosecdef, p.proconfig
+                FROM pg_proc AS p
+                WHERE p.oid = 'wes_wgs.persist_normalization_v2(wes_wgs.semantic_edit_v1,wes_wgs.edit_context_v1,wes_wgs.normalization_request_v2,wes_wgs.normalization_attempt_v2)'::regprocedure
+            """).fetchone()
+            self.assertTrue(writer[0])
+            self.assertIn("search_path=pg_catalog, wes_wgs", writer[1])
             self.assertEqual(upgrade(conn), [])
             self.assertEqual(status(conn)["head"], head_version())
             tables = {
