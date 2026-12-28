@@ -178,6 +178,8 @@ CREATE TABLE wes_wgs.normalization_request_v2 (
         reference_validation_id, parser_execution_id, analysis_id,
         source_artifact_id, reference_sequence_id
     ),
+    FOREIGN KEY (reference_validation_id, source_record_id)
+        REFERENCES wes_wgs.reference_validation_record (reference_validation_id, source_record_id),
     FOREIGN KEY (reference_validation_id, source_allele_id)
         REFERENCES wes_wgs.reference_validation_allele (reference_validation_id, source_allele_id)
 );
