@@ -28,18 +28,18 @@ The existing extraction/parser/evaluation APIs have different ownership
 and commit boundaries. A transparent replacement would change interruption,
 batch callback, recovery and adoption behavior.
 
-The ingestion owner must choose whether to retain a separately maintained
-legacy interface with an explicitly specified adapter or retire it through
-a versioned cutover. The adapter option requires a compatibility contract
-for batch callbacks, cleanup and crash recovery and a separate evaluation
-gate. Retirement requires caller inventory and an announced migration.
-Neither choice is authorized here. P6-02 owns legacy cutover and P6-01
-owns new orchestration. Until then the legacy test remains a real failure.
+Owner-approved technical default (D08): retain the legacy ingestion API/CLI
+contract unchanged and introduce normalization only through a separate
+versioned v2 entry point. Do not silently adapt or cut over callers. P6-02
+must inventory callers and deliver an announced, tested migration before any
+retirement. P6-01 owns new orchestration. The legacy writer remains
+unsupported against schema 0002+; do not restore removed columns to make its
+old round-trip test pass.
 
 ## Relationships and ownership
 
 Existing tables stay authoritative for source and reference evidence.
-Proposed new names below describe logical entities, not installed tables.
+New v2 names below describe additive relations installed by migration 0007; legacy tables remain unchanged.
 
 | Entity | Identity and ownership | Relationships and lifetime |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ the complete semantic tuple and verify its versioned key. On conflict
 compare all tuple fields. Do not equate requests, attempts, samples or
 biological events merely because the semantic key matches.
 
-Proposed structural checks include lowercase digest format, nonnegative
+Installed structural checks include lowercase digest format, nonnegative
 half-open interval, uppercase ACGT replacement, GN-edit/1 size and
 shape limits, status membership, and success if and only if a contextual
 representation is present. Required columns are NOT NULL. Optional
@@ -90,8 +90,7 @@ FASTA content or leftmost equivalence.
 
 ### Candidate relational contract
 
-The following are proposed keys for P5-02, subject to owner approval.
-Names are illustrative and do not designate installed relations.
+The following keys are installed by migration 0007. The migration remains partial pending PostgreSQL CI, populated-row preservation, and restricted-role bypass evidence.
 
 | Relation | Required key and constraints |
 | --- | --- |
@@ -127,11 +126,7 @@ savepoint. Parsing writes execution-specific interpretations. Reference
 registration owns release metadata. The future normalization writer may
 read those rows and insert only its own immutable identity, membership,
 request and attempt rows. It must not rewrite source, parser, validation,
-legacy link, observation or clinical state. The database owner must
-approve actual role names and grants. Revoke PUBLIC write access and separate
-the migration owner from the runtime role. Prefer a restricted trusted
-write entry point with a fixed search path if direct INSERT cannot enforce
-the full boundary. Test direct SQL bypass with the actual restricted role.
+legacy link, observation or clinical state. The approved role model keeps migration execution under the database deployment owner and maps a dedicated non-login runtime group to the actual service login at deployment. The runtime group receives no direct DML on evidence tables. P5-03 must expose a narrow SECURITY DEFINER write operation with a fixed search_path and strict input validation; no application writer is enabled before that operation exists. Migration 0007 revokes PUBLIC DML. The deployment bootstrap and direct-SQL bypass tests must verify that the runtime group cannot write around the trusted boundary.
 
 One allele request is one database transaction. Lock analysis first, then
 the relevant execution and source lineage in a consistent order. Check
@@ -183,8 +178,17 @@ Avoid additional copies in projected tables, logs and diagnostics.
 Header definitions and full original file bytes are not retained by the
 extraction tables. Reconstruct views only with a digest-verified retrievable
 artifact. Restrict reads as well as writes. Reference metadata and semantic
-keys can still reveal information in context. No legal compliance or
-retention period is established here.
+keys can still reveal information in context.
+
+Owner-approved technical default (D10): retain exact request bytes and the
+complete versioned outcome/trace for the owning analysis lifetime, with no
+automatic expiry and no payload logging. Read access is limited to the DB
+owner and future trusted normalization service. A legally required purge is
+a separately audited retention operation removing linked request/attempt
+evidence together. Exact replay is unavailable after such purge; a new
+request requires recoverable source bytes and a new request ID. This is a
+technical default, not a statement of regulatory compliance or a substitute
+for the organisation's statutory retention schedule.
 
 The owner has authorized the additive schema. Actual runtime role grants, the
 transaction and failure boundary, and additive compatibility still require
