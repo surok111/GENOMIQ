@@ -215,7 +215,7 @@ CREATE INDEX normalization_request_v2_reference_contig_idx
 CREATE FUNCTION wes_wgs.check_normalization_request_v2()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 DECLARE
     envelope JSONB;
     request_data JSONB;
