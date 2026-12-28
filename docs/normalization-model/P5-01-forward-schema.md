@@ -206,10 +206,12 @@ chain, upgrade from the previous head with an existing subject, repeated
 upgrade, FK rejection, execution-scoped columns, extraction rollback and
 a source/ALT/GT/field read-back using an externally retained header.
 P3 and P4 serialization and projection tests cover pure contracts.
-There is no v2 database round trip, v2 restricted-role bypass test,
-concurrent v2 resolution or persistent attempt replay yet. Those require
-the approved P5-02/P5-03 implementation. Test results are recorded in
-[the backlog](M-implementation-backlog.md).
+The v2 migration test now exercises clean upgrade/repeatability,
+semantic-key digest enforcement, immutability, composite lineage rejection,
+PUBLIC privilege revocation and direct-write denial under a temporary
+runtime-group role. A full success/non-success outcome round trip, concurrent
+semantic resolution and persistent replay remain P5-03 work. Test results
+are recorded in [the backlog](M-implementation-backlog.md).
 
 ### Executed commands
 
