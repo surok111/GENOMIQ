@@ -3,7 +3,7 @@
 -- This creates a NOLOGIN group only; map the actual service login explicitly
 -- with GRANT genomiq_wes_wgs_runtime TO <service_login>.
 -- The runtime group has schema USAGE only and no direct table/sequence DML.
--- P5-03 will grant EXECUTE on one reviewed SECURITY DEFINER writer function.
+-- The runtime group receives EXECUTE on the single SECURITY DEFINER writer only.
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'genomiq_wes_wgs_runtime') THEN
@@ -22,3 +22,8 @@ REVOKE ALL ON TABLE
 FROM genomiq_wes_wgs_runtime;
 
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA wes_wgs FROM genomiq_wes_wgs_runtime;
+
+GRANT EXECUTE ON FUNCTION wes_wgs.persist_normalization_v2(
+    wes_wgs.semantic_edit_v1, wes_wgs.edit_context_v1,
+    wes_wgs.normalization_request_v2, wes_wgs.normalization_attempt_v2
+) TO genomiq_wes_wgs_runtime;
