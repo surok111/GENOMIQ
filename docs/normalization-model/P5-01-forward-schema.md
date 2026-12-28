@@ -2,12 +2,7 @@
 
 ## Status and scope
 
-**Partially complete.** This is a proposed storage contract for database-owner
-review. The installed schema remains migrations 0001–0006. No v2 tables,
-writer, privilege grants or data conversion have been deployed. P5-02 owns
-the approved migration and bypass tests. P5-03 owns atomic resolution and
-replay. The owner must approve the design and compatibility plan before
-those changes are made. P0-02 and D08/D10 remain open.
+**Partially complete; additive schema authorized.** The owner authorized implementation of this additive design on 2026-12-28. Migration 0007 now installs the v2 semantic identity, context, request and attempt tables. P5-02 remains partial until CI evidence, populated-schema preservation, actual runtime-role bypass tests and least-privilege grants are verified. No application writer or legacy data conversion is enabled. P5-03 owns atomic semantic resolution and replay. P0-02 and D08/D10 remain open.
 
 ## Current evidence
 
@@ -191,10 +186,11 @@ artifact. Restrict reads as well as writes. Reference metadata and semantic
 keys can still reveal information in context. No legal compliance or
 retention period is established here.
 
-The database owner must approve identity ownership, role grants, the
-transaction and failure boundary, and additive compatibility. Data
-governance must decide source recoverability, access, retention, deletion
-and old-request replay after retention expiry. The ingestion owner must
+The owner has authorized the additive schema. Actual runtime role grants, the
+transaction and failure boundary, and additive compatibility still require
+review before writer enablement. Data governance must decide source
+recoverability, access, retention, deletion and old-request replay after
+retention expiry. The ingestion owner must
 decide legacy adapter versus cutover. These decisions may affect whether
 replay remains possible. Do not silently redact or delete evidence while
 claiming exact replay.
