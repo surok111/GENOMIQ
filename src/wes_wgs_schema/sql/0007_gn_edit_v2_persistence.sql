@@ -212,6 +212,90 @@ CREATE INDEX normalization_request_v2_reference_contig_idx
     ON wes_wgs.normalization_request_v2 (reference_sequence_id, reference_contig_name)
     WHERE reference_sequence_id IS NOT NULL;
 
+CREATE FUNCTION wes_wgs.check_normalization_request_v2()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+DECLARE
+    envelope JSONB;
+    request_data JSONB;
+    source_data JSONB;
+    locator_data JSONB;
+    reference_data JSONB;
+    reference_manifest_digest TEXT;
+    reference_assembly TEXT;
+    reference_contig_digest TEXT;
+    reference_contig_length BIGINT;
+BEGIN
+    envelope := convert_from(NEW.request_bytes, 'UTF8')::jsonb;
+    request_data := envelope->'request';
+    source_data := request_data->'source';
+    locator_data := source_data->'locator';
+    reference_data := request_data->'reference';
+
+    IF envelope->>'schema' IS DISTINCT FROM 'genomiq-request/1'
+       OR jsonb_typeof(request_data) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'unsupported or malformed canonical normalization request';
+    END IF;
+    IF request_data->>'analysis_id' IS DISTINCT FROM NEW.analysis_id::text
+       OR request_data->>'source_extraction_id' IS DISTINCT FROM NEW.source_extraction_id::text
+       OR request_data->>'profile' IS DISTINCT FROM NEW.profile
+       OR request_data->>'algorithm_version' IS DISTINCT FROM NEW.algorithm_version
+       OR request_data->>'operation' IS DISTINCT FROM NEW.operation
+       OR request_data->>'validation_id' IS DISTINCT FROM NEW.reference_validation_id::text
+       OR request_data->>'supersedes_link_id' IS DISTINCT FROM NEW.supersedes_link_id THEN
+        RAISE EXCEPTION 'normalization request metadata differs from its canonical bytes';
+    END IF;
+    IF locator_data->>'artifact_id' IS DISTINCT FROM NEW.source_artifact_id::text
+       OR locator_data->>'parser_execution_id' IS DISTINCT FROM NEW.parser_execution_id::text
+       OR locator_data->>'record_id' IS DISTINCT FROM NEW.source_record_id::text
+       OR locator_data->>'allele_id' IS DISTINCT FROM NEW.source_allele_id::text
+       OR locator_data->>'alt_index' IS DISTINCT FROM NEW.alt_index::text
+       OR source_data->>'declared_build' IS DISTINCT FROM NEW.declared_build
+       OR source_data->>'contig' IS DISTINCT FROM NEW.source_contig
+       OR source_data->>'position' IS DISTINCT FROM NEW.source_position::text
+       OR source_data->>'ref' IS DISTINCT FROM NEW.source_ref
+       OR source_data->>'alt' IS DISTINCT FROM NEW.source_alt THEN
+        RAISE EXCEPTION 'source locator or allele metadata differs from canonical request bytes';
+    END IF;
+
+    IF reference_data IS NULL OR reference_data = 'null'::jsonb THEN
+        IF NEW.reference_sequence_id IS NOT NULL OR NEW.release_id IS NOT NULL
+           OR NEW.reference_contig_name IS NOT NULL THEN
+            RAISE EXCEPTION 'database reference context exists but canonical request has none';
+        END IF;
+    ELSE
+        IF reference_data->>'release_id' IS DISTINCT FROM NEW.release_id
+           OR reference_data->>'contig' IS DISTINCT FROM NEW.reference_contig_name THEN
+            RAISE EXCEPTION 'reference context differs from canonical request bytes';
+        END IF;
+        SELECT manifest.content_sha256, sequence.assembly
+          INTO reference_manifest_digest, reference_assembly
+          FROM wes_wgs.reference_release_manifest AS manifest
+          JOIN wes_wgs.reference_sequence AS sequence
+            ON sequence.reference_sequence_id = manifest.reference_sequence_id
+         WHERE manifest.reference_sequence_id = NEW.reference_sequence_id
+           AND manifest.release_id = NEW.release_id;
+        SELECT sequence_sha256, contig_length
+          INTO reference_contig_digest, reference_contig_length
+          FROM wes_wgs.reference_contig
+         WHERE reference_sequence_id = NEW.reference_sequence_id
+           AND contig_name = NEW.reference_contig_name;
+        IF reference_data->>'manifest_sha256' IS DISTINCT FROM reference_manifest_digest
+           OR reference_data->>'assembly' IS DISTINCT FROM reference_assembly
+           OR reference_data->>'sequence_sha256' IS DISTINCT FROM reference_contig_digest
+           OR reference_data->>'length' IS DISTINCT FROM reference_contig_length::text THEN
+            RAISE EXCEPTION 'canonical reference context differs from registered release metadata';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$;
+
+CREATE TRIGGER normalization_request_v2_validate
+    BEFORE INSERT ON wes_wgs.normalization_request_v2
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.check_normalization_request_v2();
+
 CREATE TABLE wes_wgs.normalization_attempt_v2 (
     attempt_id             TEXT PRIMARY KEY
         CHECK (attempt_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
@@ -301,6 +385,21 @@ BEGIN
     IF NEW.outcome_text::jsonb #>> '{outcome,status}' IS DISTINCT FROM NEW.status THEN
         RAISE EXCEPTION 'normalization outcome status does not match envelope';
     END IF;
+    IF NEW.outcome_text::jsonb #>> '{outcome,profile}' IS DISTINCT FROM request_row.profile
+       OR NEW.outcome_text::jsonb #>> '{outcome,algorithm_version}' IS DISTINCT FROM request_row.algorithm_version
+       OR NEW.outcome_text::jsonb #>> '{outcome,validation_id}' IS DISTINCT FROM request_row.reference_validation_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,artifact_id}' IS DISTINCT FROM request_row.source_artifact_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,parser_execution_id}' IS DISTINCT FROM request_row.parser_execution_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,record_id}' IS DISTINCT FROM request_row.source_record_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,allele_id}' IS DISTINCT FROM request_row.source_allele_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,alt_index}' IS DISTINCT FROM request_row.alt_index::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,declared_build}' IS DISTINCT FROM request_row.declared_build
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,contig}' IS DISTINCT FROM request_row.source_contig
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,position}' IS DISTINCT FROM request_row.source_position::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,ref}' IS DISTINCT FROM request_row.source_ref
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,alt}' IS DISTINCT FROM request_row.source_alt THEN
+        RAISE EXCEPTION 'normalization outcome provenance differs from its immutable request';
+    END IF;
 
     IF NEW.status IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS') THEN
         IF request_row.reference_sequence_id IS DISTINCT FROM NEW.reference_sequence_id
@@ -352,6 +451,24 @@ BEGIN
          WHERE semantic_key = NEW.semantic_key;
         IF contig_digest IS DISTINCT FROM edit_digest THEN
             RAISE EXCEPTION 'successful attempt sequence digest differs from registered contig';
+        END IF;
+        IF NEW.outcome_text::jsonb #>> '{outcome,reference,release_id}' IS DISTINCT FROM NEW.release_id
+           OR NEW.outcome_text::jsonb #>> '{outcome,reference,contig}' IS DISTINCT FROM NEW.contig_name
+           OR NEW.outcome_text::jsonb #>> '{outcome,reference,sequence_sha256}' IS DISTINCT FROM edit_digest
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,reference,sequence_sha256}' IS DISTINCT FROM edit_digest
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,start}' IS DISTINCT FROM (
+                SELECT start_interbase::text FROM wes_wgs.semantic_edit_v1
+                 WHERE semantic_key = NEW.semantic_key
+           )
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,end}' IS DISTINCT FROM (
+                SELECT end_interbase::text FROM wes_wgs.semantic_edit_v1
+                 WHERE semantic_key = NEW.semantic_key
+           )
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,alt}' IS DISTINCT FROM (
+                SELECT replacement FROM wes_wgs.semantic_edit_v1
+                 WHERE semantic_key = NEW.semantic_key
+           ) THEN
+            RAISE EXCEPTION 'successful outcome edit differs from its persisted semantic identity or context';
         END IF;
     END IF;
 
@@ -412,5 +529,6 @@ REVOKE ALL ON TABLE
     wes_wgs.normalization_attempt_v2
 FROM PUBLIC;
 REVOKE ALL ON FUNCTION wes_wgs.check_edit_context_v1() FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.check_normalization_request_v2() FROM PUBLIC;
 REVOKE ALL ON FUNCTION wes_wgs.check_normalization_attempt_v2() FROM PUBLIC;
 REVOKE ALL ON FUNCTION wes_wgs.reject_v2_evidence_mutation() FROM PUBLIC;
