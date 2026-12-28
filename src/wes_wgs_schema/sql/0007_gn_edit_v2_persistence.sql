@@ -190,6 +190,27 @@ CREATE INDEX normalization_request_v2_source_idx
 CREATE INDEX normalization_request_v2_validation_idx
     ON wes_wgs.normalization_request_v2 (reference_validation_id)
     WHERE reference_validation_id IS NOT NULL;
+CREATE INDEX normalization_request_v2_validation_allele_idx
+    ON wes_wgs.normalization_request_v2 (reference_validation_id, source_allele_id)
+    WHERE reference_validation_id IS NOT NULL;
+CREATE INDEX normalization_request_v2_parser_idx
+    ON wes_wgs.normalization_request_v2 (parser_execution_id, analysis_id, source_artifact_id);
+CREATE INDEX normalization_request_v2_execution_extraction_idx
+    ON wes_wgs.normalization_request_v2 (parser_execution_id, source_extraction_id);
+CREATE INDEX normalization_request_v2_record_artifact_idx
+    ON wes_wgs.normalization_request_v2 (source_record_id, source_artifact_id);
+CREATE INDEX normalization_request_v2_record_extraction_idx
+    ON wes_wgs.normalization_request_v2 (source_record_id, source_extraction_id);
+CREATE INDEX normalization_request_v2_allele_idx
+    ON wes_wgs.normalization_request_v2 (source_allele_id, source_record_id, alt_index);
+CREATE INDEX normalization_request_v2_interpretation_idx
+    ON wes_wgs.normalization_request_v2 (
+        parser_execution_id, source_allele_id, source_record_id,
+        analysis_id, source_artifact_id, source_extraction_id
+    );
+CREATE INDEX normalization_request_v2_reference_contig_idx
+    ON wes_wgs.normalization_request_v2 (reference_sequence_id, reference_contig_name)
+    WHERE reference_sequence_id IS NOT NULL;
 
 CREATE TABLE wes_wgs.normalization_attempt_v2 (
     attempt_id             TEXT PRIMARY KEY
