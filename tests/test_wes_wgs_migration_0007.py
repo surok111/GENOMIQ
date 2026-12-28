@@ -183,6 +183,8 @@ class NormalizationV2MigrationTest(unittest.TestCase):
                     """, ("genomiq:edit1:sha256:" + "0" * 64, hashlib.sha256(b"A").hexdigest()))
             conn.execute("RESET ROLE")
             conn.commit()
+            conn.execute(sql.SQL("REVOKE USAGE ON SCHEMA wes_wgs FROM {}").format(sql.Identifier(role)))
+            conn.commit()
             conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
             conn.commit()
 
