@@ -1,0 +1,365 @@
+-- P5-02: additive GN-edit/1 persistence boundary.
+-- Legacy 0001-0006 objects and their checksums remain unchanged.
+-- This migration installs storage/integrity only. It intentionally grants no
+-- runtime-role privileges: the deployed role names and grants must be reviewed
+-- against the target database before a writer is enabled.
+
+ALTER TABLE wes_wgs.reference_release_manifest
+    ADD CONSTRAINT reference_release_sequence_release_key
+    UNIQUE (reference_sequence_id, release_id);
+
+ALTER TABLE wes_wgs.source_allele
+    ADD CONSTRAINT source_allele_id_record_alt_key
+    UNIQUE (source_allele_id, source_record_id, alt_index);
+
+ALTER TABLE wes_wgs.parser_allele_interpretation
+    ADD CONSTRAINT parser_allele_v2_lineage_key
+    UNIQUE (
+        parser_execution_id, source_allele_id, source_record_id,
+        analysis_id, source_artifact_id, source_extraction_id
+    );
+
+ALTER TABLE wes_wgs.reference_validation
+    ADD CONSTRAINT reference_validation_v2_context_key
+    UNIQUE (
+        reference_validation_id, parser_execution_id, analysis_id,
+        source_artifact_id, reference_sequence_id
+    );
+
+CREATE TABLE wes_wgs.semantic_edit_v1 (
+    semantic_key       TEXT PRIMARY KEY
+        CHECK (semantic_key ~ '^genomiq:edit1:sha256:[0-9a-f]{64}$'),
+    profile            TEXT NOT NULL CHECK (profile = 'GN-edit/1'),
+    sequence_sha256    CHAR(64) NOT NULL CHECK (sequence_sha256 ~ '^[0-9a-f]{64}$'),
+    start_interbase    BIGINT NOT NULL CHECK (start_interbase >= 0),
+    end_interbase      BIGINT NOT NULL CHECK (end_interbase >= start_interbase),
+    replacement        TEXT NOT NULL CHECK (replacement ~ '^[ACGT]*$'),
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT semantic_edit_v1_shape_check CHECK (
+        (end_interbase - start_interbase = 1 AND length(replacement) = 1)
+        OR (end_interbase = start_interbase AND length(replacement) BETWEEN 1 AND 50)
+        OR (end_interbase - start_interbase BETWEEN 1 AND 50 AND replacement = '')
+    ),
+    CONSTRAINT semantic_edit_v1_tuple_key UNIQUE (
+        profile, sequence_sha256, start_interbase, end_interbase, replacement
+    ),
+    CONSTRAINT semantic_edit_v1_key_digest_check CHECK (
+        semantic_key =
+        'genomiq:edit1:sha256:' ||
+        encode(
+            public.digest(
+                convert_to(
+                    profile || E'\nsha256:' || sequence_sha256::text || E'\n' ||
+                    start_interbase::text || E'\n' || end_interbase::text || E'\n' ||
+                    replacement || E'\n',
+                    'UTF8'
+                ),
+                'sha256'
+            ),
+            'hex'
+        )
+    )
+);
+
+COMMENT ON TABLE wes_wgs.semantic_edit_v1 IS
+    'Immutable GN-edit/1 sequence-edit identity. Not a biological-event or clinical identity.';
+
+CREATE TABLE wes_wgs.edit_context_v1 (
+    semantic_key          TEXT NOT NULL,
+    reference_sequence_id UUID NOT NULL,
+    release_id            TEXT NOT NULL,
+    contig_name           TEXT NOT NULL,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (semantic_key, reference_sequence_id, contig_name),
+    FOREIGN KEY (semantic_key)
+        REFERENCES wes_wgs.semantic_edit_v1 (semantic_key),
+    FOREIGN KEY (reference_sequence_id, contig_name)
+        REFERENCES wes_wgs.reference_contig (reference_sequence_id, contig_name),
+    FOREIGN KEY (reference_sequence_id, release_id)
+        REFERENCES wes_wgs.reference_release_manifest (reference_sequence_id, release_id)
+);
+
+CREATE INDEX edit_context_v1_release_idx
+    ON wes_wgs.edit_context_v1 (release_id, reference_sequence_id, contig_name);
+
+CREATE FUNCTION wes_wgs.check_edit_context_v1()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    edit_row wes_wgs.semantic_edit_v1%ROWTYPE;
+    contig_row wes_wgs.reference_contig%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT edit_row
+      FROM wes_wgs.semantic_edit_v1
+     WHERE semantic_key = NEW.semantic_key;
+    SELECT * INTO STRICT contig_row
+      FROM wes_wgs.reference_contig
+     WHERE reference_sequence_id = NEW.reference_sequence_id
+       AND contig_name = NEW.contig_name;
+    IF edit_row.sequence_sha256 IS DISTINCT FROM contig_row.sequence_sha256 THEN
+        RAISE EXCEPTION 'GN-edit sequence digest differs from contextual contig';
+    END IF;
+    IF edit_row.end_interbase > contig_row.contig_length THEN
+        RAISE EXCEPTION 'GN-edit interval exceeds contextual contig length';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER edit_context_v1_validate
+    BEFORE INSERT ON wes_wgs.edit_context_v1
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.check_edit_context_v1();
+
+CREATE TABLE wes_wgs.normalization_request_v2 (
+    analysis_id              UUID NOT NULL,
+    request_id               TEXT NOT NULL CHECK (request_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+    request_bytes            BYTEA NOT NULL CHECK (octet_length(request_bytes) > 0),
+    request_sha256           CHAR(64) NOT NULL CHECK (request_sha256 ~ '^[0-9a-f]{64}$'),
+    profile                  TEXT NOT NULL CHECK (profile ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'),
+    algorithm_version        TEXT NOT NULL CHECK (algorithm_version ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'),
+    operation                TEXT NOT NULL CHECK (operation ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'),
+    source_extraction_id     UUID NOT NULL,
+    source_artifact_id       UUID NOT NULL,
+    parser_execution_id     UUID NOT NULL,
+    source_record_id         UUID NOT NULL,
+    source_allele_id         UUID NOT NULL,
+    alt_index                INTEGER NOT NULL CHECK (alt_index >= 1),
+    declared_build           TEXT CHECK (declared_build IS NULL OR declared_build IN ('GRCh37', 'GRCh38')),
+    source_contig            TEXT NOT NULL CHECK (length(source_contig) > 0),
+    source_position          BIGINT NOT NULL,
+    source_ref               TEXT NOT NULL CHECK (length(source_ref) > 0),
+    source_alt               TEXT NOT NULL CHECK (length(source_alt) > 0),
+    reference_sequence_id    UUID,
+    release_id               TEXT,
+    reference_contig_name    TEXT,
+    reference_validation_id  UUID,
+    supersedes_link_id       TEXT CHECK (
+        supersedes_link_id IS NULL OR
+        supersedes_link_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+    ),
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (analysis_id, request_id),
+    CONSTRAINT normalization_request_v2_digest_check CHECK (
+        request_sha256 = encode(public.digest(request_bytes, 'sha256'), 'hex')
+    ),
+    CONSTRAINT normalization_request_v2_reference_all_or_none CHECK (
+        (reference_sequence_id IS NULL AND release_id IS NULL AND reference_contig_name IS NULL)
+        OR
+        (reference_sequence_id IS NOT NULL AND release_id IS NOT NULL
+         AND reference_contig_name IS NOT NULL)
+    ),
+    FOREIGN KEY (parser_execution_id, analysis_id, source_artifact_id)
+        REFERENCES wes_wgs.parser_execution (parser_execution_id, analysis_id, source_artifact_id),
+    FOREIGN KEY (parser_execution_id, source_extraction_id)
+        REFERENCES wes_wgs.parser_execution (parser_execution_id, source_extraction_id),
+    FOREIGN KEY (source_record_id, source_artifact_id)
+        REFERENCES wes_wgs.source_record (source_record_id, source_artifact_id),
+    FOREIGN KEY (source_record_id, source_extraction_id)
+        REFERENCES wes_wgs.source_record (source_record_id, source_extraction_id),
+    FOREIGN KEY (source_allele_id, source_record_id, alt_index)
+        REFERENCES wes_wgs.source_allele (source_allele_id, source_record_id, alt_index),
+    FOREIGN KEY (
+        parser_execution_id, source_allele_id, source_record_id,
+        analysis_id, source_artifact_id, source_extraction_id
+    ) REFERENCES wes_wgs.parser_allele_interpretation (
+        parser_execution_id, source_allele_id, source_record_id,
+        analysis_id, source_artifact_id, source_extraction_id
+    ),
+    FOREIGN KEY (reference_sequence_id, release_id)
+        REFERENCES wes_wgs.reference_release_manifest (reference_sequence_id, release_id),
+    FOREIGN KEY (reference_sequence_id, reference_contig_name)
+        REFERENCES wes_wgs.reference_contig (reference_sequence_id, contig_name),
+    FOREIGN KEY (
+        reference_validation_id, parser_execution_id, analysis_id,
+        source_artifact_id, reference_sequence_id
+    ) REFERENCES wes_wgs.reference_validation (
+        reference_validation_id, parser_execution_id, analysis_id,
+        source_artifact_id, reference_sequence_id
+    ),
+    FOREIGN KEY (reference_validation_id, source_allele_id)
+        REFERENCES wes_wgs.reference_validation_allele (reference_validation_id, source_allele_id)
+);
+
+CREATE INDEX normalization_request_v2_source_idx
+    ON wes_wgs.normalization_request_v2 (
+        source_artifact_id, source_extraction_id, parser_execution_id,
+        source_record_id, source_allele_id
+    );
+CREATE INDEX normalization_request_v2_validation_idx
+    ON wes_wgs.normalization_request_v2 (reference_validation_id)
+    WHERE reference_validation_id IS NOT NULL;
+
+CREATE TABLE wes_wgs.normalization_attempt_v2 (
+    attempt_id             TEXT PRIMARY KEY
+        CHECK (attempt_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+    analysis_id            UUID NOT NULL,
+    request_id             TEXT NOT NULL,
+    retry_of_attempt_id    TEXT,
+    outcome_schema         TEXT NOT NULL CHECK (outcome_schema = 'genomiq-normalization-outcome/1'),
+    outcome_text           TEXT NOT NULL CHECK (jsonb_typeof(outcome_text::jsonb) = 'object'),
+    status                 TEXT NOT NULL CHECK (status IN (
+        'NORMALIZED', 'NORMALIZED_WITH_WARNINGS', 'UNSUPPORTED',
+        'REFERENCE_UNAVAILABLE', 'REFERENCE_MISMATCH', 'BLOCKED',
+        'UNRESOLVED', 'INVALID', 'FAILED'
+    )),
+    semantic_key           TEXT,
+    reference_sequence_id  UUID,
+    release_id             TEXT,
+    contig_name            TEXT,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (analysis_id, request_id),
+    UNIQUE (analysis_id, attempt_id),
+    FOREIGN KEY (analysis_id, request_id)
+        REFERENCES wes_wgs.normalization_request_v2 (analysis_id, request_id),
+    FOREIGN KEY (analysis_id, retry_of_attempt_id)
+        REFERENCES wes_wgs.normalization_attempt_v2 (analysis_id, attempt_id),
+    FOREIGN KEY (semantic_key, reference_sequence_id, contig_name)
+        REFERENCES wes_wgs.edit_context_v1 (semantic_key, reference_sequence_id, contig_name),
+    FOREIGN KEY (reference_sequence_id, release_id)
+        REFERENCES wes_wgs.reference_release_manifest (reference_sequence_id, release_id),
+    CHECK (
+        (
+            status IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS')
+            AND semantic_key IS NOT NULL
+            AND reference_sequence_id IS NOT NULL
+            AND release_id IS NOT NULL
+            AND contig_name IS NOT NULL
+        )
+        OR (
+            status NOT IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS')
+            AND semantic_key IS NULL
+            AND reference_sequence_id IS NULL
+            AND release_id IS NULL
+            AND contig_name IS NULL
+        )
+    ),
+    CHECK (
+        retry_of_attempt_id IS NULL OR retry_of_attempt_id <> attempt_id
+    )
+);
+
+CREATE INDEX normalization_attempt_v2_retry_idx
+    ON wes_wgs.normalization_attempt_v2 (analysis_id, retry_of_attempt_id)
+    WHERE retry_of_attempt_id IS NOT NULL;
+CREATE INDEX normalization_attempt_v2_semantic_idx
+    ON wes_wgs.normalization_attempt_v2 (semantic_key)
+    WHERE semantic_key IS NOT NULL;
+
+CREATE FUNCTION wes_wgs.check_normalization_attempt_v2()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    request_row wes_wgs.normalization_request_v2%ROWTYPE;
+    validation_status TEXT;
+    allele_result TEXT;
+    contig_digest TEXT;
+    edit_digest TEXT;
+    prior_bytes BYTEA;
+    prior_request_id TEXT;
+    prior_age BIGINT;
+BEGIN
+    SELECT * INTO STRICT request_row
+      FROM wes_wgs.normalization_request_v2
+     WHERE analysis_id = NEW.analysis_id AND request_id = NEW.request_id;
+
+    IF NEW.outcome_text::jsonb->>'schema' IS DISTINCT FROM NEW.outcome_schema THEN
+        RAISE EXCEPTION 'normalization outcome schema does not match envelope';
+    END IF;
+    IF NEW.outcome_text::jsonb->>'status' IS DISTINCT FROM NEW.status THEN
+        RAISE EXCEPTION 'normalization outcome status does not match envelope';
+    END IF;
+
+    IF NEW.status IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS') THEN
+        IF request_row.reference_sequence_id IS DISTINCT FROM NEW.reference_sequence_id
+           OR request_row.release_id IS DISTINCT FROM NEW.release_id
+           OR request_row.reference_contig_name IS DISTINCT FROM NEW.contig_name
+           OR request_row.reference_validation_id IS NULL THEN
+            RAISE EXCEPTION 'successful attempt context differs from its request';
+        END IF;
+        SELECT execution_status INTO validation_status
+          FROM wes_wgs.reference_validation
+         WHERE reference_validation_id = request_row.reference_validation_id
+           AND parser_execution_id = request_row.parser_execution_id
+           AND analysis_id = request_row.analysis_id
+           AND source_artifact_id = request_row.source_artifact_id
+           AND reference_sequence_id = request_row.reference_sequence_id;
+        SELECT result INTO allele_result
+          FROM wes_wgs.reference_validation_allele
+         WHERE reference_validation_id = request_row.reference_validation_id
+           AND source_allele_id = request_row.source_allele_id;
+        IF validation_status IS DISTINCT FROM 'completed' OR allele_result IS DISTINCT FROM 'passed' THEN
+            RAISE EXCEPTION 'successful attempt requires completed exact-allele reference validation';
+        END IF;
+        SELECT sequence_sha256 INTO contig_digest
+          FROM wes_wgs.reference_contig
+         WHERE reference_sequence_id = NEW.reference_sequence_id
+           AND contig_name = NEW.contig_name;
+        SELECT sequence_sha256 INTO edit_digest
+          FROM wes_wgs.semantic_edit_v1
+         WHERE semantic_key = NEW.semantic_key;
+        IF contig_digest IS DISTINCT FROM edit_digest THEN
+            RAISE EXCEPTION 'successful attempt sequence digest differs from registered contig';
+        END IF;
+    END IF;
+
+    IF NEW.retry_of_attempt_id IS NOT NULL THEN
+        SELECT prior_request.request_id, prior_request.request_bytes,
+               age(prior_attempt.xmin)::bigint
+          INTO prior_request_id, prior_bytes, prior_age
+          FROM wes_wgs.normalization_attempt_v2 AS prior_attempt
+          JOIN wes_wgs.normalization_request_v2 AS prior_request
+            ON prior_request.analysis_id = prior_attempt.analysis_id
+           AND prior_request.request_id = prior_attempt.request_id
+         WHERE prior_attempt.analysis_id = NEW.analysis_id
+           AND prior_attempt.attempt_id = NEW.retry_of_attempt_id;
+        IF prior_request_id IS NULL
+           OR prior_request_id = NEW.request_id
+           OR prior_bytes IS DISTINCT FROM request_row.request_bytes
+           OR prior_age <= 0 THEN
+            RAISE EXCEPTION 'retry must reference an earlier committed attempt with identical request bytes';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER normalization_attempt_v2_integrity
+    AFTER INSERT ON wes_wgs.normalization_attempt_v2
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.check_normalization_attempt_v2();
+
+CREATE FUNCTION wes_wgs.reject_v2_evidence_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION '% is immutable', TG_TABLE_NAME;
+END;
+$$;
+
+CREATE TRIGGER semantic_edit_v1_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.semantic_edit_v1
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+CREATE TRIGGER edit_context_v1_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.edit_context_v1
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+CREATE TRIGGER normalization_request_v2_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.normalization_request_v2
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+CREATE TRIGGER normalization_attempt_v2_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.normalization_attempt_v2
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+
+-- No PUBLIC write path is introduced. The database owner must map the
+-- approved runtime role before granting SELECT/INSERT through a trusted writer.
+REVOKE ALL ON TABLE
+    wes_wgs.semantic_edit_v1,
+    wes_wgs.edit_context_v1,
+    wes_wgs.normalization_request_v2,
+    wes_wgs.normalization_attempt_v2
+FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.check_edit_context_v1() FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.check_normalization_attempt_v2() FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.reject_v2_evidence_mutation() FROM PUBLIC;
