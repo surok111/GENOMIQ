@@ -56,7 +56,7 @@ BEGIN
     VALUES
         (p_semantic.semantic_key, p_semantic.profile, p_semantic.sequence_sha256,
          p_semantic.start_interbase, p_semantic.end_interbase, p_semantic.replacement)
-    ON CONFLICT (semantic_key) DO NOTHING;
+    ON CONFLICT ON CONSTRAINT semantic_edit_v1_pkey DO NOTHING;
 
     SELECT * INTO STRICT stored_semantic
       FROM wes_wgs.semantic_edit_v1
