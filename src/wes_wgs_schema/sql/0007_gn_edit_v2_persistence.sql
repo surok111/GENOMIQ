@@ -226,6 +226,8 @@ DECLARE
     reference_assembly TEXT;
     reference_contig_digest TEXT;
     reference_contig_length BIGINT;
+    reference_aliases JSONB;
+    reference_mitochondrial BOOLEAN;
 BEGIN
     envelope := convert_from(NEW.request_bytes, 'UTF8')::jsonb;
     request_data := envelope->'request';
@@ -276,15 +278,22 @@ BEGIN
             ON sequence.reference_sequence_id = manifest.reference_sequence_id
          WHERE manifest.reference_sequence_id = NEW.reference_sequence_id
            AND manifest.release_id = NEW.release_id;
-        SELECT sequence_sha256, contig_length
-          INTO reference_contig_digest, reference_contig_length
+        SELECT sequence_sha256, contig_length, mitochondrial
+          INTO reference_contig_digest, reference_contig_length, reference_mitochondrial
           FROM wes_wgs.reference_contig
+         WHERE reference_sequence_id = NEW.reference_sequence_id
+           AND contig_name = NEW.reference_contig_name;
+        SELECT COALESCE(jsonb_agg(alias ORDER BY alias), '[]'::jsonb)
+          INTO reference_aliases
+          FROM wes_wgs.reference_contig_alias
          WHERE reference_sequence_id = NEW.reference_sequence_id
            AND contig_name = NEW.reference_contig_name;
         IF reference_data->>'manifest_sha256' IS DISTINCT FROM reference_manifest_digest
            OR reference_data->>'assembly' IS DISTINCT FROM reference_assembly
            OR reference_data->>'sequence_sha256' IS DISTINCT FROM reference_contig_digest
-           OR reference_data->>'length' IS DISTINCT FROM reference_contig_length::text THEN
+           OR reference_data->>'length' IS DISTINCT FROM reference_contig_length::text
+           OR reference_data->>'mitochondrial' IS DISTINCT FROM reference_mitochondrial::text
+           OR reference_data->'aliases' IS DISTINCT FROM reference_aliases THEN
             RAISE EXCEPTION 'canonical reference context differs from registered release metadata';
         END IF;
     END IF;
@@ -405,7 +414,11 @@ BEGIN
         IF request_row.reference_sequence_id IS DISTINCT FROM NEW.reference_sequence_id
            OR request_row.release_id IS DISTINCT FROM NEW.release_id
            OR request_row.reference_contig_name IS DISTINCT FROM NEW.contig_name
-           OR request_row.reference_validation_id IS NULL THEN
+           OR request_row.reference_validation_id IS NULL
+           OR NEW.outcome_text::jsonb #> '{outcome,reference}' IS DISTINCT FROM
+              (convert_from(request_row.request_bytes, 'UTF8')::jsonb #> '{request,reference}')
+           OR NEW.outcome_text::jsonb #> '{outcome,result_edit,reference}' IS DISTINCT FROM
+              (convert_from(request_row.request_bytes, 'UTF8')::jsonb #> '{request,reference}') THEN
             RAISE EXCEPTION 'successful attempt context differs from its request';
         END IF;
         SELECT execution_status INTO validation_status
