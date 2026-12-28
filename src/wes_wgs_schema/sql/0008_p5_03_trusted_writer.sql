@@ -33,6 +33,24 @@ BEGIN
         RAISE EXCEPTION 'semantic identity, request and attempt are required';
     END IF;
 
+    IF p_attempt.analysis_id IS DISTINCT FROM p_request.analysis_id
+       OR p_attempt.request_id IS DISTINCT FROM p_request.request_id THEN
+        RAISE EXCEPTION 'attempt analysis/request identity differs from supplied request';
+    END IF;
+    IF p_attempt.semantic_key IS NOT NULL
+       AND p_attempt.semantic_key IS DISTINCT FROM p_semantic.semantic_key THEN
+        RAISE EXCEPTION 'attempt semantic identity differs from supplied GN-edit tuple';
+    END IF;
+    IF p_attempt.status IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS')
+       AND (
+           p_context.semantic_key IS DISTINCT FROM p_semantic.semantic_key
+           OR p_attempt.reference_sequence_id IS DISTINCT FROM p_context.reference_sequence_id
+           OR p_attempt.release_id IS DISTINCT FROM p_context.release_id
+           OR p_attempt.contig_name IS DISTINCT FROM p_context.contig_name
+       ) THEN
+        RAISE EXCEPTION 'successful attempt must use the supplied edit reference context';
+    END IF;
+
     INSERT INTO wes_wgs.semantic_edit_v1
         (semantic_key, profile, sequence_sha256, start_interbase, end_interbase, replacement)
     VALUES
