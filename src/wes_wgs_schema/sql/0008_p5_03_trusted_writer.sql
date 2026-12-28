@@ -25,6 +25,7 @@ DECLARE
     stored_attempt wes_wgs.normalization_attempt_v2%ROWTYPE;
     request_was_present BOOLEAN := FALSE;
     attempt_was_present BOOLEAN := FALSE;
+    affected_rows BIGINT;
 BEGIN
     IF p_semantic.semantic_key IS NULL
        OR p_request.analysis_id IS NULL OR p_request.request_id IS NULL
@@ -91,8 +92,8 @@ BEGIN
         p_request.supersedes_link_id
     )
     ON CONFLICT (analysis_id, request_id) DO NOTHING;
-    GET DIAGNOSTICS request_was_present = ROW_COUNT;
-    request_was_present := NOT request_was_present;
+    GET DIAGNOSTICS affected_rows = ROW_COUNT;
+    request_was_present := affected_rows = 0;
 
     SELECT * INTO STRICT stored_request
       FROM wes_wgs.normalization_request_v2
@@ -131,8 +132,8 @@ BEGIN
         p_attempt.reference_sequence_id, p_attempt.release_id, p_attempt.contig_name
     )
     ON CONFLICT (attempt_id) DO NOTHING;
-    GET DIAGNOSTICS attempt_was_present = ROW_COUNT;
-    attempt_was_present := NOT attempt_was_present;
+    GET DIAGNOSTICS affected_rows = ROW_COUNT;
+    attempt_was_present := affected_rows = 0;
 
     SELECT * INTO STRICT stored_attempt
       FROM wes_wgs.normalization_attempt_v2
