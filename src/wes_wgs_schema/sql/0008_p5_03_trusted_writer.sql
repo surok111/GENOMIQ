@@ -80,7 +80,7 @@ BEGIN
         VALUES
             (p_context.semantic_key, p_context.reference_sequence_id,
              p_context.release_id, p_context.contig_name)
-        ON CONFLICT (semantic_key, reference_sequence_id, contig_name) DO NOTHING;
+        ON CONFLICT ON CONSTRAINT edit_context_v1_pkey DO NOTHING;
         SELECT * INTO STRICT stored_context
           FROM wes_wgs.edit_context_v1
          WHERE edit_context_v1.semantic_key = p_context.semantic_key
@@ -109,7 +109,7 @@ BEGIN
         p_request.reference_contig_name, p_request.reference_validation_id,
         p_request.supersedes_link_id
     )
-    ON CONFLICT (analysis_id, request_id) DO NOTHING;
+    ON CONFLICT ON CONSTRAINT normalization_request_v2_pkey DO NOTHING;
     GET DIAGNOSTICS affected_rows = ROW_COUNT;
     request_was_present := affected_rows = 0;
 
@@ -149,7 +149,7 @@ BEGIN
         p_attempt.outcome_sha256, p_attempt.status, p_attempt.semantic_key,
         p_attempt.reference_sequence_id, p_attempt.release_id, p_attempt.contig_name
     )
-    ON CONFLICT (attempt_id) DO NOTHING;
+    ON CONFLICT ON CONSTRAINT normalization_attempt_v2_pkey DO NOTHING;
     GET DIAGNOSTICS affected_rows = ROW_COUNT;
     attempt_was_present := affected_rows = 0;
 
