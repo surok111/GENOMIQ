@@ -551,3 +551,239 @@ REVOKE ALL ON FUNCTION wes_wgs.check_edit_context_v1() FROM PUBLIC;
 REVOKE ALL ON FUNCTION wes_wgs.check_normalization_request_v2() FROM PUBLIC;
 REVOKE ALL ON FUNCTION wes_wgs.check_normalization_attempt_v2() FROM PUBLIC;
 REVOKE ALL ON FUNCTION wes_wgs.reject_v2_evidence_mutation() FROM PUBLIC;
+),
+    status                 TEXT NOT NULL CHECK (status IN (
+        'NORMALIZED', 'NORMALIZED_WITH_WARNINGS', 'UNSUPPORTED',
+        'REFERENCE_UNAVAILABLE', 'REFERENCE_MISMATCH', 'BLOCKED',
+        'UNRESOLVED', 'INVALID', 'FAILED'
+    )),
+    semantic_key           TEXT,
+    reference_sequence_id  UUID,
+    release_id             TEXT,
+    contig_name            TEXT,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (analysis_id, request_id),
+    UNIQUE (analysis_id, attempt_id),
+    CONSTRAINT normalization_attempt_v2_outcome_digest_check CHECK (
+        outcome_sha256 = encode(public.digest(convert_to(outcome_text, 'UTF8'), 'sha256'), 'hex')
+    ),
+    FOREIGN KEY (analysis_id, request_id)
+        REFERENCES wes_wgs.normalization_request_v2 (analysis_id, request_id),
+    FOREIGN KEY (analysis_id, retry_of_attempt_id)
+        REFERENCES wes_wgs.normalization_attempt_v2 (analysis_id, attempt_id),
+    FOREIGN KEY (semantic_key, reference_sequence_id, contig_name)
+        REFERENCES wes_wgs.edit_context_v1 (semantic_key, reference_sequence_id, contig_name),
+    FOREIGN KEY (reference_sequence_id, release_id)
+        REFERENCES wes_wgs.reference_release_manifest (reference_sequence_id, release_id),
+    CHECK (
+        (
+            status IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS')
+            AND semantic_key IS NOT NULL
+            AND reference_sequence_id IS NOT NULL
+            AND release_id IS NOT NULL
+            AND contig_name IS NOT NULL
+        )
+        OR (
+            status NOT IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS')
+            AND semantic_key IS NULL
+            AND reference_sequence_id IS NULL
+            AND release_id IS NULL
+            AND contig_name IS NULL
+        )
+    ),
+    CHECK (
+        retry_of_attempt_id IS NULL OR retry_of_attempt_id <> attempt_id
+    ),
+    CHECK (
+        attempt_id <> request_id
+        AND attempt_id NOT LIKE 'genomiq:edit1:sha256:%'
+        AND attempt_id NOT LIKE 'genomiq:request1:sha256:%'
+    )
+);
+
+CREATE INDEX normalization_attempt_v2_retry_idx
+    ON wes_wgs.normalization_attempt_v2 (analysis_id, retry_of_attempt_id)
+    WHERE retry_of_attempt_id IS NOT NULL;
+CREATE INDEX normalization_attempt_v2_semantic_idx
+    ON wes_wgs.normalization_attempt_v2 (semantic_key)
+    WHERE semantic_key IS NOT NULL;
+
+CREATE FUNCTION wes_wgs.check_normalization_attempt_v2()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    request_row wes_wgs.normalization_request_v2%ROWTYPE;
+    validation_status TEXT;
+    allele_result TEXT;
+    record_result TEXT;
+    parser_status TEXT;
+    extraction_status TEXT;
+    selected_extraction_id UUID;
+    contig_digest TEXT;
+    edit_digest TEXT;
+    prior_bytes BYTEA;
+    prior_request_id TEXT;
+    prior_age BIGINT;
+BEGIN
+    SELECT * INTO STRICT request_row
+      FROM wes_wgs.normalization_request_v2
+     WHERE analysis_id = NEW.analysis_id AND request_id = NEW.request_id;
+
+    IF NEW.outcome_text::jsonb->>'schema_version' IS DISTINCT FROM NEW.outcome_schema THEN
+        RAISE EXCEPTION 'normalization outcome schema does not match envelope';
+    END IF;
+    IF NEW.outcome_text::jsonb #>> '{outcome,status}' IS DISTINCT FROM NEW.status THEN
+        RAISE EXCEPTION 'normalization outcome status does not match envelope';
+    END IF;
+    IF NEW.outcome_text::jsonb #>> '{outcome,profile}' IS DISTINCT FROM request_row.profile
+       OR NEW.outcome_text::jsonb #>> '{outcome,algorithm_version}' IS DISTINCT FROM request_row.algorithm_version
+       OR NEW.outcome_text::jsonb #>> '{outcome,validation_id}' IS DISTINCT FROM request_row.reference_validation_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,artifact_id}' IS DISTINCT FROM request_row.source_artifact_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,parser_execution_id}' IS DISTINCT FROM request_row.parser_execution_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,record_id}' IS DISTINCT FROM request_row.source_record_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,allele_id}' IS DISTINCT FROM request_row.source_allele_id::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,locator,alt_index}' IS DISTINCT FROM request_row.alt_index::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,declared_build}' IS DISTINCT FROM request_row.declared_build
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,contig}' IS DISTINCT FROM request_row.source_contig
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,position}' IS DISTINCT FROM request_row.source_position::text
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,ref}' IS DISTINCT FROM request_row.source_ref
+       OR NEW.outcome_text::jsonb #>> '{outcome,source,alt}' IS DISTINCT FROM request_row.source_alt THEN
+        RAISE EXCEPTION 'normalization outcome provenance differs from its immutable request';
+    END IF;
+
+    IF NEW.status IN ('NORMALIZED', 'NORMALIZED_WITH_WARNINGS') THEN
+        IF request_row.reference_sequence_id IS DISTINCT FROM NEW.reference_sequence_id
+           OR request_row.release_id IS DISTINCT FROM NEW.release_id
+           OR request_row.reference_contig_name IS DISTINCT FROM NEW.contig_name
+           OR request_row.reference_validation_id IS NULL
+           OR NEW.outcome_text::jsonb #> '{outcome,reference}' IS DISTINCT FROM
+              (convert_from(request_row.request_bytes, 'UTF8')::jsonb #> '{request,reference}')
+           OR NEW.outcome_text::jsonb #> '{outcome,result_edit,reference}' IS DISTINCT FROM
+              (convert_from(request_row.request_bytes, 'UTF8')::jsonb #> '{request,reference}') THEN
+            RAISE EXCEPTION 'successful attempt context differs from its request';
+        END IF;
+        SELECT execution_status INTO validation_status
+          FROM wes_wgs.reference_validation
+         WHERE reference_validation_id = request_row.reference_validation_id
+           AND parser_execution_id = request_row.parser_execution_id
+           AND analysis_id = request_row.analysis_id
+           AND source_artifact_id = request_row.source_artifact_id
+           AND reference_sequence_id = request_row.reference_sequence_id;
+        SELECT result INTO allele_result
+          FROM wes_wgs.reference_validation_allele
+         WHERE reference_validation_id = request_row.reference_validation_id
+           AND source_allele_id = request_row.source_allele_id;
+        SELECT result INTO record_result
+          FROM wes_wgs.reference_validation_record
+         WHERE reference_validation_id = request_row.reference_validation_id
+           AND source_record_id = request_row.source_record_id;
+        SELECT execution.execution_status, extraction.extraction_status, analysis.selected_source_extraction_id
+          INTO parser_status, extraction_status, selected_extraction_id
+          FROM wes_wgs.parser_execution AS execution
+          JOIN wes_wgs.source_extraction AS extraction
+            ON extraction.source_extraction_id = execution.source_extraction_id
+          JOIN wes_wgs.analysis AS analysis
+            ON analysis.analysis_id = execution.analysis_id
+         WHERE execution.parser_execution_id = request_row.parser_execution_id
+           AND execution.analysis_id = request_row.analysis_id;
+        IF validation_status IS DISTINCT FROM 'completed'
+           OR allele_result IS DISTINCT FROM 'passed'
+           OR record_result IS DISTINCT FROM 'passed' THEN
+            RAISE EXCEPTION 'successful attempt requires completed record and exact-allele reference validation';
+        END IF;
+        IF parser_status IS DISTINCT FROM 'completed'
+           OR extraction_status IS DISTINCT FROM 'sealed'
+           OR selected_extraction_id IS DISTINCT FROM request_row.source_extraction_id THEN
+            RAISE EXCEPTION 'successful attempt requires the selected sealed extraction and completed parser';
+        END IF;
+        SELECT sequence_sha256 INTO contig_digest
+          FROM wes_wgs.reference_contig
+         WHERE reference_sequence_id = NEW.reference_sequence_id
+           AND contig_name = NEW.contig_name;
+        SELECT sequence_sha256 INTO edit_digest
+          FROM wes_wgs.semantic_edit_v1
+         WHERE semantic_key = NEW.semantic_key;
+        IF contig_digest IS DISTINCT FROM edit_digest THEN
+            RAISE EXCEPTION 'successful attempt sequence digest differs from registered contig';
+        END IF;
+        IF NEW.outcome_text::jsonb #>> '{outcome,reference,release_id}' IS DISTINCT FROM NEW.release_id
+           OR NEW.outcome_text::jsonb #>> '{outcome,reference,contig}' IS DISTINCT FROM NEW.contig_name
+           OR NEW.outcome_text::jsonb #>> '{outcome,reference,sequence_sha256}' IS DISTINCT FROM edit_digest
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,reference,sequence_sha256}' IS DISTINCT FROM edit_digest
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,start}' IS DISTINCT FROM (
+                SELECT start_interbase::text FROM wes_wgs.semantic_edit_v1
+                 WHERE semantic_key = NEW.semantic_key
+           )
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,end}' IS DISTINCT FROM (
+                SELECT end_interbase::text FROM wes_wgs.semantic_edit_v1
+                 WHERE semantic_key = NEW.semantic_key
+           )
+           OR NEW.outcome_text::jsonb #>> '{outcome,result_edit,alt}' IS DISTINCT FROM (
+                SELECT replacement FROM wes_wgs.semantic_edit_v1
+                 WHERE semantic_key = NEW.semantic_key
+           ) THEN
+            RAISE EXCEPTION 'successful outcome edit differs from its persisted semantic identity or context';
+        END IF;
+    END IF;
+
+    IF NEW.retry_of_attempt_id IS NOT NULL THEN
+        SELECT prior_request.request_id, prior_request.request_bytes,
+               age(prior_attempt.xmin)::bigint
+          INTO prior_request_id, prior_bytes, prior_age
+          FROM wes_wgs.normalization_attempt_v2 AS prior_attempt
+          JOIN wes_wgs.normalization_request_v2 AS prior_request
+            ON prior_request.analysis_id = prior_attempt.analysis_id
+           AND prior_request.request_id = prior_attempt.request_id
+         WHERE prior_attempt.analysis_id = NEW.analysis_id
+           AND prior_attempt.attempt_id = NEW.retry_of_attempt_id;
+        IF prior_request_id IS NULL
+           OR prior_request_id = NEW.request_id
+           OR prior_bytes IS DISTINCT FROM request_row.request_bytes
+           OR prior_age <= 0 THEN
+            RAISE EXCEPTION 'retry must reference an earlier committed attempt with identical request bytes';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER normalization_attempt_v2_integrity
+    AFTER INSERT ON wes_wgs.normalization_attempt_v2
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.check_normalization_attempt_v2();
+
+CREATE FUNCTION wes_wgs.reject_v2_evidence_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION '% is immutable', TG_TABLE_NAME;
+END;
+$$;
+
+CREATE TRIGGER semantic_edit_v1_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.semantic_edit_v1
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+CREATE TRIGGER edit_context_v1_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.edit_context_v1
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+CREATE TRIGGER normalization_request_v2_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.normalization_request_v2
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+CREATE TRIGGER normalization_attempt_v2_immutable
+    BEFORE UPDATE OR DELETE ON wes_wgs.normalization_attempt_v2
+    FOR EACH ROW EXECUTE PROCEDURE wes_wgs.reject_v2_evidence_mutation();
+
+-- No PUBLIC write path is introduced. The database owner must map the
+-- approved runtime role before granting SELECT/INSERT through a trusted writer.
+REVOKE ALL ON TABLE
+    wes_wgs.semantic_edit_v1,
+    wes_wgs.edit_context_v1,
+    wes_wgs.normalization_request_v2,
+    wes_wgs.normalization_attempt_v2
+FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.check_edit_context_v1() FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.check_normalization_request_v2() FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.check_normalization_attempt_v2() FROM PUBLIC;
+REVOKE ALL ON FUNCTION wes_wgs.reject_v2_evidence_mutation() FROM PUBLIC;
