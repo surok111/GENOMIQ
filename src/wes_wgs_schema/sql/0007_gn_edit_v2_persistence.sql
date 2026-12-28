@@ -315,7 +315,7 @@ CREATE TABLE wes_wgs.normalization_attempt_v2 (
     retry_of_attempt_id    TEXT,
     outcome_schema         TEXT NOT NULL CHECK (outcome_schema = 'genomiq-normalization-outcome/1'),
     outcome_text           TEXT NOT NULL CHECK (jsonb_typeof(outcome_text::jsonb) = 'object'),
-    outcome_sha256         CHAR(64) NOT NULL CHECK (outcome_sha256 ~ '^[0-9a-f]{64}
+    outcome_sha256         CHAR(64) NOT NULL CHECK (outcome_sha256 ~ '^[0-9a-f]{64}$'),
     status                 TEXT NOT NULL CHECK (status IN (
         'NORMALIZED', 'NORMALIZED_WITH_WARNINGS', 'UNSUPPORTED',
         'REFERENCE_UNAVAILABLE', 'REFERENCE_MISMATCH', 'BLOCKED',
