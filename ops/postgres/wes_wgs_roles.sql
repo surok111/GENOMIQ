@@ -14,7 +14,7 @@ BEGIN
         CREATE ROLE genomiq_wes_wgs_writer_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
     END IF;
 END;
-$;
+$$;
 
 GRANT USAGE ON SCHEMA wes_wgs TO genomiq_wes_wgs_writer_owner;
 GRANT SELECT, INSERT ON TABLE
