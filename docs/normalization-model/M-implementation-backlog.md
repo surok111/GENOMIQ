@@ -157,25 +157,29 @@ regression passed 169 tests before the final additional projection case.
 
 **Status — PARTIALLY COMPLETE.** The [forward schema review](P5-01-forward-schema.md)
 defines the proposed additive model, write boundary and compatibility plan.
-The installed schema is unchanged. Database-owner approval of the design
-and write boundary remains outstanding, as do the D08/D10 decisions.
-The legacy ingestion round trip still fails because its writer uses columns
-removed in 0002. Its batch and evaluation contract requires an explicit
-compatibility decision. No migration or legacy cutover was performed.
+The installed schema remains migrations 0001–0006; no v2 normalization
+tables, restricted writer, or persistent replay have been implemented.
+Database-owner approval of the schema and write boundary remains outstanding,
+as do D08/D10 decisions.
 
-**Evidence.** `python -m unittest tests.test_wes_wgs_forward_schema -v`
-passes 5/5 on isolated PostgreSQL. It covers the clean chain, upgrade
-from the previous head, idempotent migration, existing-row retention,
-FK rejection, legacy tuple collision, source and projection read-back,
-and extraction rollback. P3/P4 targeted tests pass 24/24, P1/P2 and
-reference tests 85/85, schema/migration tests 75/75, and parser,
-evaluation and rejection tests 35/35. The legacy ingest module passes
-37/38 with one error in `PersistTests.test_round_trip_on_disposable_database`.
-Full WES/WGS discovery passed 293/294 with the same error and no skips.
-Two connection ResourceWarnings were emitted and their origins were not
-established. Exact commands are in the P5-01 review.
-No persistent v2 round trip or v2 concurrency guarantee has been implemented.
-P5-02 remains gated on owner approval.
+**Evidence and baseline correction.** The test counts below are historical
+evidence from the P5-01 review, not a fresh run on the current repository
+head. That review recorded 5/5 forward-schema tests and a full WES/WGS run
+of 293 passed, 1 error. The sole error was the legacy
+`PersistTests.test_round_trip_on_disposable_database` path that used the
+pre-0002 writer contract. Commit
+`7b2d530a49fb97d8ddb9111e8bb275ddf67c348f` subsequently changed
+`persist.py` to use the current `publish_extraction()` /
+`run_parser()` architecture and added current-schema ingestion integration
+tests. This supersedes the old writer implementation; it does **not** by
+itself prove the historical test suite was rerun or that P5 persistence is
+complete. No v2 normalization round trip, restricted-role bypass test, or
+v2 concurrency guarantee is evidenced by that commit. See
+[N — P5/P6 execution readiness](N-P5-P6-execution-readiness.md)
+for the current handoff and required evidence.
+
+P5-02 remains gated on database-owner approval of the additive schema,
+runtime write boundary, compatibility, and retention/replay policy.
 
 **Type** Architecture and engineering, TIM-54. **Objective and scope** Specify additive versioned identity, request, evidence and trace representation with FKs, uniqueness, immutable history and role permissions. Assess legacy tuple collisions and 0002/0003 deferred triggers. **Locations** Proposed new SQL migration after 0005, `repository.py` and migration tests. **Dependencies** P3-01, P3-02 and database owner approval of the write boundary. **Acceptance and tests** Review upgrade and rollback strategy, existing rows and identity mapping; demonstrate no invented reference digests. **Risk** Old rows may lack verifiable sequence identity. **Done** Database owner approves design and compatibility plan. **Independent** Design review can run while core is built.
 
@@ -188,6 +192,17 @@ P5-02 remains gated on owner approval.
 ## Phase 6 — Ingestion integration
 
 ### P6-01 — Add versioned normalization coordinator
+
+**Current baseline.** Commit `7b2d530` establishes the current sealed
+extraction and parser execution boundary, but the parser profile still
+declares `reference-validation=not-run` and `normalization=not-run`.
+The ingestion result reports `normalization_status="not_run"` and
+`analysis_ready=False`. There is no normalization coordinator in the
+ingestion path yet. Do not place normalization inside the parser or mutate
+immutable source rows. The coordinator must run after completed parsing
+and use the approved P5 persistence boundary. See
+[N — P5/P6 execution readiness](N-P5-P6-execution-readiness.md).
+
 **Type** Engineering, TIM-56/58. **Objective and scope** Coordinate sealed extraction, completed parser, pinned reference validation and stable per-ALT requests. Report complete, partial and blocked runs. Keep source immutable. **Locations** Proposed coordinator module, `execute.py` integration boundary, `__main__.py` only after compatibility approval. **Dependencies** P1-03, P4-02, P5-03. **Acceptance and tests** Mixed ALT, missing resource, interrupted batch and replay preserve counts and source. No success without passed validation. **Risk** Partial commits mistaken for complete analysis. **Done** Integration tests on isolated DB pass. **Independent** Coordinator design and mocks can be prepared earlier, live wiring is sequential.
 
 ### P6-02 — Reconcile legacy entry and adoption
