@@ -1,6 +1,7 @@
 """P5-02 PostgreSQL evidence for additive GN-edit persistence tables."""
 
 import hashlib
+import json
 import sys
 import unittest
 import uuid
@@ -103,7 +104,42 @@ class NormalizationV2MigrationTest(unittest.TestCase):
     def test_request_requires_full_existing_parser_and_source_lineage(self):
         import psycopg
 
-        request_bytes = b'{"schema":"genomiq-request/1"}\n'
+        analysis_id = str(uuid.uuid4())
+        extraction_id = str(uuid.uuid4())
+        artifact_id = str(uuid.uuid4())
+        parser_id = str(uuid.uuid4())
+        record_id = str(uuid.uuid4())
+        allele_id = str(uuid.uuid4())
+        request_data = {
+            "schema": "genomiq-request/1",
+            "request": {
+                "analysis_id": analysis_id,
+                "source_extraction_id": extraction_id,
+                "source": {
+                    "locator": {
+                        "artifact_id": artifact_id,
+                        "parser_execution_id": parser_id,
+                        "record_id": record_id,
+                        "allele_id": allele_id,
+                        "alt_index": 1,
+                    },
+                    "declared_build": None,
+                    "contig": "chr1",
+                    "position": 1,
+                    "ref": "A",
+                    "alt": "G",
+                },
+                "reference": None,
+                "validation_id": None,
+                "profile": "GN-edit/1",
+                "algorithm_version": "1",
+                "operation": "normalize",
+                "supersedes_link_id": None,
+            },
+        }
+        request_bytes = (
+            json.dumps(request_data, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
+        ).encode()
         request_sha = hashlib.sha256(request_bytes).hexdigest()
         with psycopg.connect(self.url) as conn:
             upgrade(conn)
@@ -121,9 +157,8 @@ class NormalizationV2MigrationTest(unittest.TestCase):
                             %s, %s, %s, %s, %s, 1, 'chr1', 1, 'A', 'G'
                         )
                     """, (
-                        str(uuid.uuid4()), request_bytes, request_sha,
-                        str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()),
-                        str(uuid.uuid4()), str(uuid.uuid4()),
+                        analysis_id, request_bytes, request_sha,
+                        extraction_id, artifact_id, parser_id, record_id, allele_id,
                     ))
 
     def test_public_role_has_no_direct_write_privilege(self):
