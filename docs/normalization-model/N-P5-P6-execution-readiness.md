@@ -34,24 +34,20 @@ The parser profile in `src/wes_wgs_ingest/execute.py` explicitly records `refere
 
 ### P5-02 — Forward migration and integrity boundary
 
-Before writing a migration, obtain explicit database-owner approval for:
-
-- The additive v2 schema in [P5-01](P5-01-forward-schema.md).
-- Exact table/column names and composite lineage foreign keys.
-- Runtime and migration roles, grants, and restricted write boundary.
-- The compatibility decision for legacy callers.
-- Retention, sensitive payload access, and replay policy (D10).
+Owner authorization to implement the additive P5-01 design was given on 2026-12-28. Migration 0007 and first PostgreSQL tests are now in the execution branch. Before enabling any application writer, still approve the actual runtime/migration role names and grants, restricted write boundary, legacy compatibility decision, and D08/D10 access, retention and replay policies.
 
 Implementation must be additive. Do not edit or checksum-rewrite migrations 0001–0006. Do not restore removed source-row state columns. Do not weaken existing 0002/0003 triggers or route normalization through clinical evaluation/adoption tables.
 
-Acceptance evidence:
+Acceptance evidence (partially implemented; verify on CI before marking complete):
 
-- Clean install and upgrade from the current schema head.
+- Clean install and upgrade from the current schema head; repeatability.
 - Existing source, extraction, parser, validation, evaluation, and observation rows remain unchanged.
 - Foreign-key and check-constraint negative tests.
-- Restricted-role direct-write bypass tests against the actual runtime role.
+- Restricted-role direct-write bypass tests against the actual runtime role (blocked pending role approval).
 - Rollback and migration repeatability tests on disposable PostgreSQL.
 - No successful normalization row can exist without the required completed reference validation and exact source lineage.
+
+Migration 0007 is additive and revokes PUBLIC DML on the new v2 tables. It deliberately grants no application role until the actual deployed role is identified. The migration is not yet a production write boundary and does not enable the writer.
 
 ### P5-03 — Persistent semantic resolution and replay
 
@@ -118,8 +114,8 @@ The ingestion redesign in commit `7b2d530` uses the current extraction/parser AP
 
 ## Required implementation order
 
-1. Database owner and ingestion owner approve P5-01 decisions, including D08 and D10.
-2. Implement and test P5-02 additive migration and write boundary.
+1. Owner authorization for the additive P5-01 schema has been received; resolve remaining D08/D10 and runtime-role decisions.
+2. Complete and verify P5-02 additive migration and restricted write boundary.
 3. Implement and test P5-03 atomic identity resolution and replay.
 4. Implement P6-01 coordinator over the existing extraction/parser/reference APIs.
 5. Inventory and resolve P6-02 legacy entry points.
