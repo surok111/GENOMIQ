@@ -236,6 +236,11 @@ CREATE TABLE wes_wgs.normalization_attempt_v2 (
     ),
     CHECK (
         retry_of_attempt_id IS NULL OR retry_of_attempt_id <> attempt_id
+    ),
+    CHECK (
+        attempt_id <> request_id
+        AND attempt_id NOT LIKE 'genomiq:edit1:sha256:%'
+        AND attempt_id NOT LIKE 'genomiq:request1:sha256:%'
     )
 );
 
@@ -254,6 +259,10 @@ DECLARE
     request_row wes_wgs.normalization_request_v2%ROWTYPE;
     validation_status TEXT;
     allele_result TEXT;
+    record_result TEXT;
+    parser_status TEXT;
+    extraction_status TEXT;
+    selected_extraction_id UUID;
     contig_digest TEXT;
     edit_digest TEXT;
     prior_bytes BYTEA;
@@ -264,10 +273,10 @@ BEGIN
       FROM wes_wgs.normalization_request_v2
      WHERE analysis_id = NEW.analysis_id AND request_id = NEW.request_id;
 
-    IF NEW.outcome_text::jsonb->>'schema' IS DISTINCT FROM NEW.outcome_schema THEN
+    IF NEW.outcome_text::jsonb->>'schema_version' IS DISTINCT FROM NEW.outcome_schema THEN
         RAISE EXCEPTION 'normalization outcome schema does not match envelope';
     END IF;
-    IF NEW.outcome_text::jsonb->>'status' IS DISTINCT FROM NEW.status THEN
+    IF NEW.outcome_text::jsonb #>> '{outcome,status}' IS DISTINCT FROM NEW.status THEN
         RAISE EXCEPTION 'normalization outcome status does not match envelope';
     END IF;
 
@@ -289,8 +298,28 @@ BEGIN
           FROM wes_wgs.reference_validation_allele
          WHERE reference_validation_id = request_row.reference_validation_id
            AND source_allele_id = request_row.source_allele_id;
-        IF validation_status IS DISTINCT FROM 'completed' OR allele_result IS DISTINCT FROM 'passed' THEN
-            RAISE EXCEPTION 'successful attempt requires completed exact-allele reference validation';
+        SELECT result INTO record_result
+          FROM wes_wgs.reference_validation_record
+         WHERE reference_validation_id = request_row.reference_validation_id
+           AND source_record_id = request_row.source_record_id;
+        SELECT execution.execution_status, extraction.extraction_status, analysis.selected_source_extraction_id
+          INTO parser_status, extraction_status, selected_extraction_id
+          FROM wes_wgs.parser_execution AS execution
+          JOIN wes_wgs.source_extraction AS extraction
+            ON extraction.source_extraction_id = execution.source_extraction_id
+          JOIN wes_wgs.analysis AS analysis
+            ON analysis.analysis_id = execution.analysis_id
+         WHERE execution.parser_execution_id = request_row.parser_execution_id
+           AND execution.analysis_id = request_row.analysis_id;
+        IF validation_status IS DISTINCT FROM 'completed'
+           OR allele_result IS DISTINCT FROM 'passed'
+           OR record_result IS DISTINCT FROM 'passed' THEN
+            RAISE EXCEPTION 'successful attempt requires completed record and exact-allele reference validation';
+        END IF;
+        IF parser_status IS DISTINCT FROM 'completed'
+           OR extraction_status IS DISTINCT FROM 'sealed'
+           OR selected_extraction_id IS DISTINCT FROM request_row.source_extraction_id THEN
+            RAISE EXCEPTION 'successful attempt requires the selected sealed extraction and completed parser';
         END IF;
         SELECT sequence_sha256 INTO contig_digest
           FROM wes_wgs.reference_contig
