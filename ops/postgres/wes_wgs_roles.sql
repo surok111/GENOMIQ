@@ -24,6 +24,24 @@ GRANT SELECT, INSERT ON TABLE
     wes_wgs.normalization_attempt_v2
 TO genomiq_wes_wgs_writer_owner;
 
+-- SELECT is limited to rows needed by the existing lineage and integrity
+-- triggers. The writer owner receives no DML on source or reference tables.
+GRANT SELECT ON TABLE
+    wes_wgs.analysis,
+    wes_wgs.parser_execution,
+    wes_wgs.source_extraction,
+    wes_wgs.source_record,
+    wes_wgs.source_allele,
+    wes_wgs.parser_allele_interpretation,
+    wes_wgs.reference_release_manifest,
+    wes_wgs.reference_sequence,
+    wes_wgs.reference_contig,
+    wes_wgs.reference_contig_alias,
+    wes_wgs.reference_validation,
+    wes_wgs.reference_validation_record,
+    wes_wgs.reference_validation_allele
+TO genomiq_wes_wgs_writer_owner;
+
 ALTER FUNCTION wes_wgs.persist_normalization_v2(
     wes_wgs.semantic_edit_v1, wes_wgs.edit_context_v1,
     wes_wgs.normalization_request_v2, wes_wgs.normalization_attempt_v2
