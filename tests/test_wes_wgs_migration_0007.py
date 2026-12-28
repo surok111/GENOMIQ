@@ -180,6 +180,16 @@ class NormalizationV2MigrationTest(unittest.TestCase):
             conn.execute(bootstrap)
             conn.commit()
             conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
+            self.assertTrue(conn.execute("""
+                SELECT has_function_privilege(
+                    current_user,
+                    'wes_wgs.persist_normalization_v2(wes_wgs.semantic_edit_v1,wes_wgs.edit_context_v1,wes_wgs.normalization_request_v2,wes_wgs.normalization_attempt_v2)',
+                    'EXECUTE'
+                )
+            """).fetchone()[0])
+            self.assertFalse(conn.execute("""
+                SELECT has_table_privilege(current_user, 'wes_wgs.semantic_edit_v1', 'INSERT')
+            """).fetchone()[0])
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 with conn.transaction():
                     conn.execute("""
