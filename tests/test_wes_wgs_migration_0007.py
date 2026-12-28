@@ -201,6 +201,12 @@ class NormalizationV2MigrationTest(unittest.TestCase):
             conn.execute("RESET ROLE")
             conn.commit()
             conn.execute(sql.SQL("REVOKE USAGE ON SCHEMA wes_wgs FROM {}").format(sql.Identifier(role)))
+            conn.execute(sql.SQL("""
+                REVOKE EXECUTE ON FUNCTION wes_wgs.persist_normalization_v2(
+                    wes_wgs.semantic_edit_v1, wes_wgs.edit_context_v1,
+                    wes_wgs.normalization_request_v2, wes_wgs.normalization_attempt_v2
+                ) FROM {}
+            """).format(sql.Identifier(role)))
             conn.commit()
             conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
             conn.commit()
