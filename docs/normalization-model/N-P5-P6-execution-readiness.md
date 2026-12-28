@@ -34,7 +34,11 @@ The parser profile in `src/wes_wgs_ingest/execute.py` explicitly records `refere
 
 ### P5-02 — Forward migration and integrity boundary
 
-Owner authorization to implement the additive P5-01 design was given on 2026-12-28. Migration 0007 and first PostgreSQL tests are now in the execution branch. Before enabling any application writer, still approve the actual runtime/migration role names and grants, restricted write boundary, legacy compatibility decision, and D08/D10 access, retention and replay policies.
+Owner authorization to implement the additive P5-01 design and resolve the remaining technical defaults was given on 2026-12-28. The selected defaults are:
+- **D08:** keep the legacy ingestion API/CLI behavior unchanged; normalization is introduced through a separate versioned v2 entry point. Do not silently adapt or cut over legacy callers. P6-02 inventories callers and performs an announced, tested cutover. The known legacy persistence writer remains unsupported against schema 0002+ and is not repaired by restoring removed columns.
+- **D10:** retain exact canonical request bytes and the complete versioned outcome/trace for the lifetime of the owning analysis; no automatic expiry or payload logging. Read access is limited to the database owner and the future trusted normalization service. Deletion, if legally required, is a separately audited retention operation that removes the request/attempt evidence as one unit. After an authorized purge, exact replay is unavailable; a new request requires recoverable source bytes and a new request ID. This is a conservative technical default, not a claim of regulatory compliance or a substitute for the organisation's statutory retention schedule.
+- **Role model:** keep migration execution under the database deployment owner; use a dedicated non-login runtime group mapped to the actual service login during deployment. The runtime group receives no direct DML on evidence tables. P5-03 will expose only a narrow trusted write operation; until then no application writer is enabled. No guessed login, password, production role membership or grant is created.
+Migration 0007 and the PostgreSQL 16 CI test are in the execution branch. Production role mapping and deployment remain environment-specific.
 
 Implementation must be additive. Do not edit or checksum-rewrite migrations 0001–0006. Do not restore removed source-row state columns. Do not weaken existing 0002/0003 triggers or route normalization through clinical evaluation/adoption tables.
 
@@ -43,11 +47,11 @@ Acceptance evidence (partially implemented; verify on CI before marking complete
 - Clean install and upgrade from the current schema head; repeatability.
 - Existing source, extraction, parser, validation, evaluation, and observation rows remain unchanged.
 - Foreign-key and check-constraint negative tests.
-- Restricted-role direct-write bypass tests against the actual runtime role (blocked pending role approval).
+- Restricted-role direct-write bypass tests against the dedicated runtime group (production login membership remains a deployment step).
 - Rollback and migration repeatability tests on disposable PostgreSQL.
 - No successful normalization row can exist without the required completed reference validation and exact source lineage.
 
-Migration 0007 is additive and revokes PUBLIC DML on the new v2 tables. It deliberately grants no application role until the actual deployed role is identified. The migration is not yet a production write boundary and does not enable the writer.
+Migration 0007 is additive and revokes PUBLIC DML on the new v2 tables. It deliberately grants no application role and enables no writer. A database role bootstrap and restricted-role bypass test must be completed before P5-02 can be marked complete; P5-03 will add the trusted write operation.
 
 ### P5-03 — Persistent semantic resolution and replay
 
@@ -114,7 +118,7 @@ The ingestion redesign in commit `7b2d530` uses the current extraction/parser AP
 
 ## Required implementation order
 
-1. Owner authorization for the additive P5-01 schema has been received; resolve remaining D08/D10 and runtime-role decisions.
+1. Owner authorization for the additive P5-01 schema and technical D08/D10 defaults has been received; apply and test the dedicated runtime-group boundary.
 2. Complete and verify P5-02 additive migration and restricted write boundary.
 3. Implement and test P5-03 atomic identity resolution and replay.
 4. Implement P6-01 coordinator over the existing extraction/parser/reference APIs.
