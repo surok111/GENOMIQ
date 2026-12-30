@@ -81,7 +81,14 @@ def _records(items):
 
 def project(edit, artifact):
     """Only exact forward-strand allele matches contribute evidence."""
-    rows = json.loads(artifact.raw)
+    local = artifact.provenance.get("execution_mode") == "LOCAL_OFFLINE"
+    try:
+        payload = json.loads(artifact.raw)
+    except json.JSONDecodeError:
+        if not local:
+            raise
+        payload = [json.loads(line) for line in artifact.raw.splitlines() if line.strip()]
+    rows = [payload] if local and isinstance(payload, dict) else payload
     if not isinstance(rows, list) or not rows or not all(isinstance(item, dict) for item in rows):
         raise ValueError("expected a non-empty VEP response list")
     if len(rows) != 1:
