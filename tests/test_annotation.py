@@ -152,6 +152,52 @@ class AnnotationTest(unittest.TestCase):
         self.assertIsNone(unsupported["semantic_key"])
         self.assertEqual(annotate(self.conn, self.outcome, None)["status"], "BLOCKED")
 
+    def test_vep_binding_rejects_wrong_variant_and_coerced_types(self):
+        # A provider response must identify the exact normalized allele.
+        invalid_bindings = (
+            {"assembly_name": "GRCh37"},
+            {"seq_region_name": "2"},
+            {"start": self.outcome.result_edit.start + 2},
+            {"end": self.outcome.result_edit.end + 1},
+            {"strand": -1},
+            {"allele_string": "C/T"},
+            {"start": True},
+            {"start": float(self.outcome.result_edit.start + 1)},
+            {"end": float(self.outcome.result_edit.end)},
+            {"strand": True},
+            {"assembly_name": 38},
+            {"seq_region_name": 1},
+            {"allele_string": None},
+        )
+        for change in invalid_bindings:
+            with self.subTest(change=change):
+                blocked = self.run_one(response(self.outcome.result_edit, **change))
+                self.assertEqual(blocked["status"], "BLOCKED")
+                self.assertEqual(blocked["output"]["reason"], "vep_binding_mismatch")
+                self.assertFalse(blocked["assertions"])
+                self.assertFalse(blocked["output"].get("transcripts", []))
+
+        wrong_url = replace(self.artifact, url=self.artifact.url + "&unexpected=1")
+        blocked = self.run_one(wrong_url)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "vep_binding_mismatch")
+        self.assertFalse(blocked["assertions"])
+
+        payload = json.loads(self.artifact.raw)
+        payload[0]["transcript_consequences"][0]["variant_allele"] = "T"
+        wrong_transcript_allele = replace(self.artifact, raw=json.dumps(payload).encode())
+        blocked = self.run_one(wrong_transcript_allele)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "transcript_allele_mismatch")
+        self.assertFalse(blocked["assertions"])
+
+        payload[0]["transcript_consequences"][0]["variant_allele"] = True
+        non_string_transcript_allele = replace(self.artifact, raw=json.dumps(payload).encode())
+        blocked = self.run_one(non_string_transcript_allele)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "transcript_allele_mismatch")
+        self.assertFalse(blocked["assertions"])
+
     def test_indel_coordinates(self):
         for ref, alt, region in [("", "G", "1:3-2:1/G"), ("G", "", "1:3-3:1/-")]:
             outcome = self.normalized(2, ref, alt)
