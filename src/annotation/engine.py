@@ -153,6 +153,8 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False, local_config
             "cache": True, "offline": True, "format": "region",
             "output": "json", "species": local_config.species,
             "assembly": local_config.assembly, "cache_release": local_config.cache_release,
+            "timeout_seconds": local_config.timeout_seconds,
+            "max_output_bytes": local_config.max_output_bytes,
         }
     edit = outcome.result_edit
     if outcome.status == NormalizationStatus.UNSUPPORTED:
