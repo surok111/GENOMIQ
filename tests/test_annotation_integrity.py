@@ -24,7 +24,7 @@ class _Connection:
         self.artifact_row = artifact_row
 
     def execute(self, statement, params):
-        if "annotation_artifact" in statement:
+        if "FROM wes_wgs.annotation_artifact" in statement:
             return _Rows([self.artifact_row] if self.artifact_row else [])
         if "annotation_assertion" in statement:
             return _Rows(self.claims)
