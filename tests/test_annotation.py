@@ -202,3 +202,23 @@ class AnnotationTest(unittest.TestCase):
         states = self.conn.execute("SELECT status FROM wes_wgs.annotation_event WHERE run_id=%s ORDER BY step",
                                    (a["run_id"],)).fetchall()
         self.assertEqual(states, [("PENDING",), ("RUNNING",), ("COMPLETED",)])
+
+
+    def test_null_optional_provider_fields_remain_unknown_not_failed(self):
+        payload = json.loads(self.artifact.raw)
+        for record in payload[0]["colocated_variants"]:
+            record["frequencies"] = None
+            record["var_synonyms"] = None
+            record["pubmed"] = None
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["output"]["population_state"], "UNKNOWN")
+        self.assertEqual(result["output"]["observations"], [])
+        self.assertEqual(result["assertions"], [])
+
+        payload[0]["transcript_consequences"] = None
+        payload[0]["colocated_variants"] = None
+        partial = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(partial["status"], "PARTIAL")
+        self.assertEqual(partial["output"]["transcript_state"], "UNKNOWN")
+        self.assertEqual(partial["output"]["population_state"], "UNKNOWN")
