@@ -29,9 +29,9 @@ class AssertionDomainTest(unittest.TestCase):
   with self.assertRaises(AssertionValidationError): AssertionRelation(x,x,AssertionRelationType.RETRACTS,"worker","reason")
  def test_source_context_digest_and_time(self):
   with self.assertRaises(AssertionValidationError):
-   SourceContext(uuid4(),uuid4(),uuid4(),"v1","provider","release","adapter","1","bad","uri","ns","id","0"*64,"p1",captured_at=self.now)
+   SourceContext(ingestion_run_id=uuid4(),artifact_id=uuid4(),staged_record_id=uuid4(),rights_assessment_id=uuid4(),rights_policy_version="v1",provider="provider",dataset_release="release",adapter_name="adapter",adapter_version="1",artifact_sha256="bad",artifact_uri="uri",source_namespace="ns",source_identifier="id",record_payload_sha256="0"*64,parser_version="p1",captured_at=self.now)
   with self.assertRaises(AssertionValidationError):
-   SourceContext(uuid4(),uuid4(),uuid4(),"v1","provider","release","adapter","1","0"*64,"uri","ns","id","0"*64,"p1",captured_at=datetime(2026,1,1))
+   SourceContext(ingestion_run_id=uuid4(),artifact_id=uuid4(),staged_record_id=uuid4(),rights_assessment_id=uuid4(),rights_policy_version="v1",provider="provider",dataset_release="release",adapter_name="adapter",adapter_version="1",artifact_sha256="0"*64,artifact_uri="uri",source_namespace="ns",source_identifier="id",record_payload_sha256="0"*64,parser_version="p1",captured_at=datetime(2026,1,1))
  def test_zero_and_null_are_distinct(self):
   a=Assertion("db:p@1",AssertionKind.OBSERVED,AssertionApplicability.APPLICABLE,AssertionValueState.ZERO,{"number":"0"},"worker",object_id=uuid4())
   self.assertEqual(a.value_state,AssertionValueState.ZERO)
