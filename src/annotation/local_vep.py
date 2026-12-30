@@ -23,6 +23,22 @@ _VERSION = re.compile(r"ensembl[- ]vep\s*[:=]?\s*(?:version\s*)?v?(\d+(?:\.\d+)*
 class LocalVepError(RuntimeError):
     """The local VEP installation cannot safely produce a pinned result."""
 
+    def __init__(self, reason, *, exit_code=None, stderr=b"", stdout=b"", timed_out=False):
+        super().__init__(reason)
+        self.diagnostics = {}
+        if exit_code is not None:
+            self.diagnostics["exit_code"] = exit_code
+        if timed_out:
+            self.diagnostics["timed_out"] = True
+        for label, payload in (("stderr", stderr), ("stdout", stdout)):
+            if payload:
+                self.diagnostics[f"{label}_sha256"] = __import__("hashlib").sha256(payload).hexdigest()
+                self.diagnostics[f"{label}_bytes"] = len(payload)
+                excerpt = payload.decode("utf-8", "replace")
+                excerpt = re.sub(r"(?i)(?:[a-z]:[\\\\/]|/)[^\\s]+", "<path>", excerpt)
+                excerpt = "".join(ch for ch in excerpt if ch.isprintable() or ch in "\\r\\n\\t")
+                self.diagnostics[f"{label}_excerpt"] = excerpt[-2048:]
+
 
 @dataclass(frozen=True)
 class Config:
@@ -68,7 +84,10 @@ def _run(command: Sequence[str], *, timeout: int, env: dict[str, str] | None = N
             env=env,
         )
     except subprocess.TimeoutExpired as exc:
-        raise LocalVepError("vep_timeout") from exc
+        raise LocalVepError(
+            "vep_timeout", stderr=exc.stderr or b"", stdout=exc.stdout or b"",
+            timed_out=True,
+        ) from exc
     except OSError as exc:
         raise LocalVepError("vep_execution_failed") from exc
 
@@ -78,7 +97,10 @@ def _software_release(executable: str, timeout: int) -> str:
     text = (result.stdout + b"\n" + result.stderr).decode("utf-8", "replace")
     match = _VERSION.search(text)
     if result.returncode != 0 or not match:
-        raise LocalVepError("vep_software_release_unrecognized")
+        raise LocalVepError(
+            "vep_software_release_unrecognized", exit_code=result.returncode,
+            stderr=result.stderr, stdout=result.stdout,
+        )
     return match.group(1)
 
 
@@ -154,8 +176,17 @@ def fetch(edit, config: Config) -> Artifact:
     ]
     result = _run(command, timeout=config.timeout_seconds, env=env)
     if result.returncode != 0:
-        raise LocalVepError("vep_nonzero_exit")
-    _parse_json_lines(result.stdout, config.max_output_bytes)
+        raise LocalVepError(
+            "vep_nonzero_exit", exit_code=result.returncode,
+            stderr=result.stderr, stdout=result.stdout,
+        )
+    try:
+        _parse_json_lines(result.stdout, config.max_output_bytes)
+    except LocalVepError as exc:
+        raise LocalVepError(
+            str(exc), exit_code=result.returncode,
+            stderr=result.stderr, stdout=result.stdout,
+        ) from exc
     # Preserve the exact stdout bytes as the immutable provider artifact.
     raw = result.stdout
     return Artifact(
@@ -181,5 +212,8 @@ def fetch(edit, config: Config) -> Artifact:
                 "timeout_seconds": config.timeout_seconds,
                 "max_output_bytes": config.max_output_bytes,
             },
+            "process_exit_code": result.returncode,
+            "stderr_sha256": __import__("hashlib").sha256(result.stderr).hexdigest(),
+            "stderr_bytes": len(result.stderr),
         },
     )
