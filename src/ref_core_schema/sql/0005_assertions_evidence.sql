@@ -2,7 +2,7 @@
 CREATE TABLE ref_core.source_context (
  context_id uuid PRIMARY KEY,
  ingestion_run_id uuid NOT NULL REFERENCES ref_core.ingestion_run(run_id) ON DELETE RESTRICT,
- artifact_id uuid NOT NULL REFERENCES ref_core.staged_artifact(artifact_id) ON DELETE RESTRICT,
+ artifact_id uuid NOT NULL,\n staged_record_id uuid NOT NULL REFERENCES ref_core.staged_source_record(record_id) ON DELETE RESTRICT,
  rights_assessment_id uuid NOT NULL,
  rights_policy_version text NOT NULL CHECK(btrim(rights_policy_version)<>''),
  provider text NOT NULL CHECK(btrim(provider)<>''),
