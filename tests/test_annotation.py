@@ -198,6 +198,60 @@ class AnnotationTest(unittest.TestCase):
         self.assertEqual(blocked["output"]["reason"], "transcript_allele_mismatch")
         self.assertFalse(blocked["assertions"])
 
+    def test_vep_rejects_ambiguous_rows_and_duplicate_transcripts(self):
+        rows = json.loads(self.artifact.raw)
+        rows.append(dict(rows[0]))
+        blocked = self.run_one(replace(self.artifact, raw=json.dumps(rows).encode()))
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "ambiguous_vep_rows")
+        self.assertFalse(blocked["assertions"])
+        self.assertFalse(blocked["output"].get("transcripts", []))
+
+        payload = json.loads(self.artifact.raw)
+        duplicate = dict(payload[0]["transcript_consequences"][0])
+        duplicate["consequence_terms"] = ["synonymous_variant"]
+        payload[0]["transcript_consequences"].append(duplicate)
+        blocked = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "ambiguous_transcript_consequence")
+        self.assertFalse(blocked["assertions"])
+        self.assertFalse(blocked["output"].get("transcripts", []))
+
+    def test_multiallelic_colocated_records_only_project_requested_alt(self):
+        payload = json.loads(self.artifact.raw)
+        row = payload[0]
+        record = {key: row[key] for key in ("seq_region_name", "start", "end", "strand")}
+        record.update(id="rs-multi", allele_string="C/G/T",
+                      frequencies={"G": {"eur": 0.12}, "T": {"eur": 0.91}},
+                      somatic=1, var_synonyms={"dbSNP": ["rs-multi"]}, pubmed=[12345])
+        row["colocated_variants"] = [record]
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["output"]["xrefs"],
+                         [{"record_id": "rs-multi", "locator": "/0/colocated_variants/0"}])
+        self.assertEqual(result["output"]["observations"], [
+            {"record_id": "rs-multi", "locator": "/0/colocated_variants/0",
+             "population": "eur", "frequency": 0.12},
+        ])
+        # Record-level claims cannot safely be assigned to one ALT.
+        self.assertEqual(result["assertions"], [])
+
+    def test_colocated_records_require_exact_well_formed_allele_tokens(self):
+        payload = json.loads(self.artifact.raw)
+        row = payload[0]
+        template = {key: row[key] for key in ("seq_region_name", "start", "end", "strand")}
+        invalid = []
+        for index, allele_string in enumerate(("C/GA/T", "C/G/G", "A/G", "C//G")):
+            invalid.append(dict(template, id=f"rs-invalid-{index}", allele_string=allele_string,
+                                frequencies={"G": {"eur": 0.5}}))
+        invalid.append(dict(template, id="rs-float-coordinate", allele_string="C/G",
+                            start=float(row["start"]), frequencies={"G": {"eur": 0.5}}))
+        row["colocated_variants"] = invalid
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["output"]["xrefs"], [])
+        self.assertEqual(result["output"]["observations"], [])
+        self.assertEqual(result["assertions"], [])
     def test_indel_coordinates(self):
         for ref, alt, region in [("", "G", "1:3-2:1/G"), ("G", "", "1:3-3:1/-")]:
             outcome = self.normalized(2, ref, alt)
