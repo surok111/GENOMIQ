@@ -7,18 +7,17 @@ is explicit; UUIDs are never used as a substitute for semantic component keys.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 import hashlib
 import json
 from typing import Any
+from uuid import UUID
 
 from genomic_domain import (
-    CNVRepresentation, GeneRepresentation, GenomicObject,
-    GenomicRegionRepresentation, HaplotypeRepresentation, MNVRepresentation,
-    ObjectRepresentation, ObjectType, ProteinRepresentation,
-    RepeatExpansionRepresentation, SNVRepresentation, SmallIndelRepresentation,
-    SVRepresentation, TranscriptRepresentation,
+    CNVRepresentation, GeneRepresentation, GenomicRegionRepresentation,
+    HaplotypeRepresentation, MNVRepresentation, ObjectRepresentation,
+    ProteinRepresentation, RepeatExpansionRepresentation, SNVRepresentation,
+    SmallIndelRepresentation, SVRepresentation, TranscriptRepresentation,
 )
 
 PROFILE = "genomiq-object/1"
@@ -29,6 +28,14 @@ class IdentityStatus(StrEnum):
     EXACT = "EXACT"
     DIFFERENT = "DIFFERENT"
     UNRESOLVED = "UNRESOLVED"
+
+
+class MatchStatus(StrEnum):
+    EXACT = "EXACT"
+    EQUIVALENT = "EQUIVALENT"
+    AMBIGUOUS = "AMBIGUOUS"
+    UNSUPPORTED = "UNSUPPORTED"
+    NOT_FOUND = "NOT_FOUND"
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +58,14 @@ class IdentityResult:
     status: IdentityStatus
     left_key: str | None = None
     right_key: str | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MatchResult:
+    status: MatchStatus
+    object_ids: tuple[UUID, ...] = ()
+    canonical_key: str | None = None
     reason: str | None = None
 
 
@@ -85,18 +100,6 @@ def _interval(interval, rep: ObjectRepresentation) -> dict[str, Any]:
     }
 
 
-def _decimal(value: int | float | None) -> str | None:
-    if value is None:
-        return None
-    try:
-        number = Decimal(str(value))
-    except InvalidOperation as exc:
-        raise IdentityUnresolved("invalid_numeric_identity_value") from exc
-    if not number.is_finite():
-        raise IdentityUnresolved("non_finite_numeric_identity_value")
-    return format(number.normalize(), "f")
-
-
 def _payload(rep: ObjectRepresentation) -> dict[str, Any]:
     payload = rep.payload
     if isinstance(payload, (SNVRepresentation, SmallIndelRepresentation, MNVRepresentation)):
@@ -108,19 +111,14 @@ def _payload(rep: ObjectRepresentation) -> dict[str, Any]:
             "inserted": edit.inserted_sequence,
         }
     if isinstance(payload, SVRepresentation):
-        if payload.interval is not None:
-            interval = _interval(payload.interval, rep)
-        else:
-            interval = None
-        breakends = []
-        for item in payload.breakends:
-            breakends.append({
-                "sequence": _sequence_identity(rep, item.sequence_accession),
-                "position0": item.position0,
-                "orientation": item.orientation.value,
-                "uncertainty_start0": item.uncertainty_start0,
-                "uncertainty_end0": item.uncertainty_end0,
-            })
+        interval = _interval(payload.interval, rep) if payload.interval is not None else None
+        breakends = [{
+            "sequence": _sequence_identity(rep, item.sequence_accession),
+            "position0": item.position0,
+            "orientation": item.orientation.value,
+            "uncertainty_start0": item.uncertainty_start0,
+            "uncertainty_end0": item.uncertainty_end0,
+        } for item in payload.breakends]
         return {"event_type": payload.event_type.value, "interval": interval, "breakends": breakends}
     if isinstance(payload, CNVRepresentation):
         # Copy number and method are observation/method attributes, not locus identity.
@@ -138,11 +136,8 @@ def _payload(rep: ObjectRepresentation) -> dict[str, Any]:
     if isinstance(payload, GenomicRegionRepresentation):
         return {"interval": _interval(payload.interval, rep), "region_kind": payload.region_kind}
     if isinstance(payload, TranscriptRepresentation):
-        # Transcript accession.version is the stable intrinsic identity. The parent
-        # registry UUID is a relationship and is deliberately excluded.
         return {"accession": payload.accession, "version": payload.version}
     if isinstance(payload, ProteinRepresentation):
-        # Protein accession.version is intrinsic; parent UUIDs are relationship metadata.
         return {"accession": payload.accession, "version": payload.version}
     raise IdentityUnresolved("unsupported_representation_type")
 
@@ -151,13 +146,12 @@ def canonical_identity(rep: ObjectRepresentation) -> CanonicalIdentity:
     """Serialize inherent typed representation fields under a fixed JSON profile."""
     if not isinstance(rep, ObjectRepresentation):
         raise TypeError("ObjectRepresentation_required")
-    payload = _payload(rep)
     document = {
         "profile": PROFILE,
         "object_type": rep.object_type.value,
         "representation_type": rep.representation_type,
         "schema_version": rep.schema_version,
-        "payload": payload,
+        "payload": _payload(rep),
     }
     canonical_bytes = (
         json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
@@ -180,3 +174,37 @@ def compare_representations(left: ObjectRepresentation,
     if a.key == b.key and a.canonical_bytes == b.canonical_bytes:
         return IdentityResult(IdentityStatus.EXACT, a.key, b.key)
     return IdentityResult(IdentityStatus.DIFFERENT, a.key, b.key, "canonical_payload_mismatch")
+
+
+def match_candidates(query: ObjectRepresentation,
+                     candidates: tuple[ObjectRepresentation, ...]) -> MatchResult:
+    """Resolve an exact canonical-key lookup without guessing equivalence or a winner."""
+    try:
+        identity = canonical_identity(query)
+    except IdentityUnresolved as exc:
+        return MatchResult(MatchStatus.UNSUPPORTED, reason=str(exc))
+    exact: list[ObjectRepresentation] = []
+    unsupported = False
+    for candidate in candidates:
+        if candidate.object_type != query.object_type:
+            continue
+        try:
+            other = canonical_identity(candidate)
+        except IdentityUnresolved:
+            unsupported = True
+            continue
+        if other.key == identity.key and other.canonical_bytes == identity.canonical_bytes:
+            exact.append(candidate)
+    if len(exact) > 1:
+        return MatchResult(
+            MatchStatus.AMBIGUOUS,
+            tuple(item.object_id for item in exact),
+            identity.key,
+            "multiple_registry_objects_share_canonical_identity",
+        )
+    if len(exact) == 1:
+        return MatchResult(MatchStatus.EXACT, (exact[0].object_id,), identity.key)
+    if unsupported:
+        return MatchResult(MatchStatus.UNSUPPORTED, canonical_key=identity.key,
+                           reason="candidate_identity_not_supported_by_profile")
+    return MatchResult(MatchStatus.NOT_FOUND, canonical_key=identity.key)
