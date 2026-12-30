@@ -83,9 +83,12 @@ def _software_release(executable: str, timeout: int) -> str:
 
 
 def _validate_installation(config: Config):
-    executable = _resolve_executable(config.executable)
-    cache_root = Path(config.cache_dir).expanduser().resolve(strict=True)
-    fasta = Path(config.fasta_path).expanduser().resolve(strict=True)
+    try:
+        executable = _resolve_executable(config.executable)
+        cache_root = Path(config.cache_dir).expanduser().resolve(strict=True)
+        fasta = Path(config.fasta_path).expanduser().resolve(strict=True)
+    except OSError as exc:
+        raise LocalVepError("vep_or_reference_resource_missing") from exc
     if not cache_root.is_dir():
         raise LocalVepError("vep_cache_directory_invalid")
     if not fasta.is_file():
@@ -125,6 +128,7 @@ def fetch(edit, config: Config) -> Artifact:
     """Run one normalized edit against a pinned local cache without network access."""
     if edit.reference.assembly != config.assembly:
         raise LocalVepError("reference_assembly_mismatch")
+    url = region_url(edit)
     executable, cache_root, fasta, software = _validate_installation(config)
     region = _region_input(edit)
     env = {key: value for key, value in os.environ.items() if not key.startswith("VEP_")}
@@ -154,7 +158,7 @@ def fetch(edit, config: Config) -> Artifact:
     rows = _parse_json_lines(result.stdout, config.max_output_bytes)
     raw = json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     return Artifact(
-        region_url(edit), config.cache_release, f"ensembl-vep/{software}",
+        url, config.cache_release, f"ensembl-vep/{software}",
         datetime.now(timezone.utc), raw,
         provider="Ensembl",
         dataset="human/vep/region/local-cache",
