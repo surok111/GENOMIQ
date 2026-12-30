@@ -232,9 +232,11 @@ class SVRepresentation:
                 SVEventType.INVERSION: {2},
                 SVEventType.TRANSLOCATION: {2},
                 SVEventType.BREAKEND: {1},
-                SVEventType.OTHER: set(range(1, 9)),
             }
-            if len(self.breakends) not in expected_counts[self.event_type]:
+            allowed = expected_counts.get(self.event_type)
+            if (allowed is not None and len(self.breakends) not in allowed) or (
+                self.event_type == SVEventType.OTHER and len(self.breakends) < 1
+            ):
                 raise DomainValidationError("sv_breakend_cardinality_invalid")
 
 
