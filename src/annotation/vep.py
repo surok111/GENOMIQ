@@ -92,7 +92,12 @@ def _request(url):
         if url is None:
             return dict(release=before[0], software=before[1], cache="UNKNOWN")
         response = get(url)
+        length = response.headers.get("Content-Length")
+        if length and length.isdigit() and int(length) > MAX_RESPONSE_BYTES:
+            raise Mismatch("provider_response_too_large")
         data = response.content
+        if len(data) > MAX_RESPONSE_BYTES:
+            raise Mismatch("provider_response_too_large")
         received = datetime.now(timezone.utc)
         metadata = {
             "http_status": response.status_code, "content_type": response.headers.get("Content-Type"),
