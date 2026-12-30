@@ -90,6 +90,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except (TimeoutError, asyncio.CancelledError):
             logger.warning("annotation_recovery_shutdown_timeout", status="cancelled",
                            error_class="TimeoutError")
+        except Exception as exc:
+            logger.warning("annotation_recovery_shutdown_failed", error_class=type(exc).__name__)
         await close_redis()
         await engine.dispose()
         shutdown_telemetry()
