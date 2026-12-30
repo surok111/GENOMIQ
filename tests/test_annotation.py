@@ -22,6 +22,7 @@ from tests.postgres_isolation import database_identity, test_database_url
 from tests.test_wes_wgs_reference_resources import fixture_bytes, make_manifest
 from tests.test_wes_wgs_reference_manifest import approved
 from annotation.engine import annotate, compare_runs, history, query, saved_artifact
+from annotation.local_vep import LocalVepError
 from annotation.__main__ import main
 from annotation.vep import Artifact, region_url
 from wes_wgs_ingest.edit import GenomicEdit
@@ -154,7 +155,7 @@ class AnnotationTest(unittest.TestCase):
             "species": "homo_sapiens", "assembly": "GRCh38", "cache_release": "116",
         })()
         with patch("annotation.engine.local_vep.fetch",
-                   side_effect=__import__("annotation.local_vep", fromlist=["LocalVepError"]).LocalVepError("vep_timeout")):
+                   side_effect=LocalVepError("vep_timeout")):
             run = annotate(self.conn, self.outcome, self.reader, local_config=config)
         self.assertEqual(run["status"], "FAILED")
         self.assertEqual(run["output"], {"reason": "vep_timeout"})
