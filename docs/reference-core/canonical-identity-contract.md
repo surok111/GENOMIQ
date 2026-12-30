@@ -69,13 +69,21 @@ For a multi-sequence SV, each breakend carries its own sequence identity. A sing
 
 ## 5. Matching contract
 
-Profile 1 deliberately exposes a conservative comparison result:
+Profile 1 has two related APIs:
 
+**Pair comparison** (`compare_representations`):
 - `EXACT`: same object type and identical canonical bytes.
 - `DIFFERENT`: both sides have valid canonical identities but canonical tuples differ, or object types differ.
 - `UNRESOLVED`: one or both sides cannot be canonically identified under profile 1.
 
-No automatic cross-reference, cross-assembly, coordinate-liftover or biological-event equivalence is inferred. `AMBIGUOUS` is reserved for a future evidence-backed resolver that can return multiple candidate mappings; profile 1 does not fabricate candidates. The previous normalization subsystem's GN-edit/1 key is a distinct sequence-edit profile and must not be conflated with `genomiq-object/1`.
+**Candidate lookup** (`match_candidates`):
+- `EXACT`: exactly one candidate has identical canonical bytes.
+- `AMBIGUOUS`: multiple registry objects have the same canonical identity; return all candidate object UUIDs and do not choose a winner.
+- `UNSUPPORTED`: the query or a potentially relevant candidate cannot be identified under profile 1.
+- `NOT_FOUND`: no exact candidate exists and all relevant candidates were evaluable.
+- `EQUIVALENT`: reserved for a future evidence-backed mapping resolver; profile 1 never emits it.
+
+No automatic cross-reference, cross-assembly, coordinate-liftover or biological-event equivalence is inferred. The previous normalization subsystem's GN-edit/1 key is a distinct sequence-edit profile and must not be conflated with `genomiq-object/1`.
 
 ## 6. Composite identity
 
@@ -100,7 +108,7 @@ The profile is accepted only when tests prove:
 - Alias/display metadata does not alter keys when sequence digest is equal.
 - Sequence digest, coordinates, allele state, type and schema/profile version do alter keys.
 - Unversioned sequence accessions without digest are unresolved.
-- Exact/different/unresolved outcomes are deterministic.
+- Pair comparison and candidate lookup return deterministic exact/different/unresolved and exact/ambiguous/unsupported/not-found outcomes.
 - Haplotype UUIDs are never hashed as component identity.
 - CNV copy number/method do not change locus identity.
 - Full canonical bytes are retained for collision comparison.
