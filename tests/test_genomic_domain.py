@@ -205,5 +205,43 @@ class GenomicDomainTest(unittest.TestCase):
             first.schema_version = "changed"
 
 
+    def test_reference_context_must_match_payload_sequence(self):
+        payload = SNVRepresentation(SequenceEdit(SEQ, 1, "A", "G"))
+        wrong = ReferenceContext(sequence_accession="NC_000002.12")
+        with self.assertRaisesRegex(DomainValidationError, "reference_context_sequence_mismatch"):
+            representation(uuid4(), payload, wrong)
+
+    def test_cnv_copy_number_must_be_finite(self):
+        interval = GenomicInterval(SEQ, 10, 20)
+        for value in (float("nan"), float("inf"), float("-inf"), -1.0, True):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(DomainValidationError, "copy_number_must_be_nonnegative_number"):
+                    CNVRepresentation(interval, value, "read_depth")
+
+    def test_sv_breakend_cardinality_is_event_specific(self):
+        first = SVBreakend(SEQ, 10, BreakendOrientation.FORWARD)
+        with self.assertRaisesRegex(DomainValidationError, "sv_breakend_cardinality_invalid"):
+            SVRepresentation(SVEventType.DELETION, (first,))
+        with self.assertRaisesRegex(DomainValidationError, "sv_breakend_cardinality_invalid"):
+            SVRepresentation(SVEventType.BREAKEND, (first, first))
+        self.assertEqual(
+            len(SVRepresentation(SVEventType.INSERTION, (first,)).breakends), 1
+        )
+
+    def test_haplotype_phase_and_order_are_explicit(self):
+        phased = HaplotypeRepresentation((uuid4(),), "PARTIALLY_PHASED", "UNORDERED", "phase-set-1")
+        self.assertEqual(phased.phase_status.value, "PARTIALLY_PHASED")
+        self.assertEqual(phased.component_order_semantics.value, "UNORDERED")
+        with self.assertRaisesRegex(DomainValidationError, "invalid_haplotype_phase_status"):
+            HaplotypeRepresentation((uuid4(),), "MAYBE")
+
+    def test_member_of_is_reserved_until_group_object_exists(self):
+        with self.assertRaisesRegex(DomainValidationError, "relationship_type_pair_not_allowed"):
+            ObjectRelationship(
+                uuid4(), uuid4(), RelationshipType.MEMBER_OF, uuid4(),
+                ObjectType.GENE, ObjectType.HAPLOTYPE, NOW,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
