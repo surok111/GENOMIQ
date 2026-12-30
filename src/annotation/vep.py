@@ -78,8 +78,10 @@ def _records(items):
 def project(edit, artifact):
     """Only exact forward-strand allele matches contribute evidence."""
     rows = json.loads(artifact.raw)
-    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
-        raise ValueError("expected one VEP response")
+    if not isinstance(rows, list) or not rows or not all(isinstance(item, dict) for item in rows):
+        raise ValueError("expected a non-empty VEP response list")
+    if len(rows) != 1:
+        raise Mismatch("ambiguous_vep_rows")
     row = rows[0]
     alt = edit.alt or "-"
     binding = dict(assembly_name="GRCh38", seq_region_name=edit.reference.contig.removeprefix("chr"),
@@ -102,13 +104,18 @@ def project(edit, artifact):
     transcript_items = row.get("transcript_consequences")
     if transcript_items is None:
         transcript_items = []
+    seen_transcripts = set()
     for i, t in _records(transcript_items):
         if not isinstance(t.get("variant_allele"), str) or t["variant_allele"] != alt:
             raise Mismatch("transcript_allele_mismatch")
-        terms = t["consequence_terms"]
+        terms = t.get("consequence_terms")
         if not (isinstance(terms, list) and terms and all(isinstance(x, str) and x for x in terms)
-                and all(isinstance(t[k], str) and t[k] for k in ("gene_id", "transcript_id"))):
+                and all(isinstance(t.get(k), str) and t[k] for k in ("gene_id", "transcript_id"))):
             raise ValueError("invalid consequence")
+        transcript_id = t["transcript_id"]
+        if transcript_id in seen_transcripts:
+            raise Mismatch("ambiguous_transcript_consequence")
+        seen_transcripts.add(transcript_id)
         transcript = {key: t[key] for key in
                       ("gene_id", "transcript_id", "consequence_terms")}
         # These VEP fields are optional. A JSON null means no supplied value,
@@ -128,16 +135,35 @@ def project(edit, artifact):
     if colocated_items is None:
         colocated_items = []
     for i, record in _records(colocated_items):
-        if (record.get("seq_region_name"), record.get("start"), record.get("end"), record.get("strand")) != (
-                binding["seq_region_name"], edit.start+1, edit.end, 1):
+        # Do not rely on Python bool/int equality for genomic coordinates.
+        if (type(record.get("start")) is not int or type(record.get("end")) is not int
+                or type(record.get("strand")) is not int):
             continue
-        alleles = record.get("allele_string", "").split("/")
-        if alleles[0] != (edit.ref or "-") or alt not in alleles[1:] or not record.get("id"):
+        if (record.get("seq_region_name"), record["start"], record["end"], record["strand"]) != (
+                binding["seq_region_name"], binding["start"], binding["end"], binding["strand"]):
+            continue
+        allele_string = record.get("allele_string")
+        if not isinstance(allele_string, str):
+            raise Mismatch("colocated_allele_mismatch")
+        alleles = allele_string.split("/")
+        # VEP can report a colocated multiallelic record. Its REF must bind
+        # exactly, and every ALT token must be non-empty and unique.
+        if (len(alleles) < 2 or any(not token for token in alleles)
+                or alleles[0] != (edit.ref or "-")
+                or len(set(alleles)) != len(alleles)):
+            continue
+        colocated_alts = alleles[1:]
+        if alt not in colocated_alts:
+            continue
+        record_id = record.get("id")
+        if not isinstance(record_id, str) or not record_id:
             continue
         locator = f"/0/colocated_variants/{i}"
-        ref = dict(record_id=record["id"], locator=locator)
+        ref = dict(record_id=record_id, locator=locator)
         xrefs.append(ref)
-        # Only expose population-specific measurements for the exact alternate.
+
+        # Population values are allele-specific. Never borrow frequencies
+        # from another ALT in a multiallelic provider record.
         frequencies = record.get("frequencies")
         if frequencies is None:
             frequencies = {}
@@ -154,8 +180,11 @@ def project(edit, artifact):
             if type(value) not in (int, float) or not 0 <= value <= 1:
                 raise ValueError("invalid population frequency")
             observations.append(dict(**ref, population=population, frequency=value))
-        # Membership is an attributed record-level claim, never a clinical conclusion.
-        if len(alleles) == 2:
+
+        # Synonyms, publications and somatic flags describe the external
+        # record as a whole, not a particular ALT. Project them only when
+        # the external record is unambiguously biallelic.
+        if len(colocated_alts) == 1:
             synonyms = record.get("var_synonyms")
             if synonyms is None:
                 synonyms = {}
@@ -167,7 +196,7 @@ def project(edit, artifact):
                 token = namespace.replace("~", "~0").replace("/", "~1")
                 for j, label in enumerate(labels):
                     if isinstance(label, str) and label:
-                        assertions.append(dict(record_id=record["id"],
+                        assertions.append(dict(record_id=record_id,
                                                locator=f"{locator}/var_synonyms/{token}/{j}",
                                                claim={"namespace": namespace, "external_synonym": label}))
             publications = record.get("pubmed")
@@ -177,10 +206,10 @@ def project(edit, artifact):
                 raise ValueError("invalid publication references")
             for j, pmid in enumerate(publications):
                 if str(pmid).isdigit():
-                    assertions.append(dict(record_id=record["id"], locator=f"{locator}/pubmed/{j}",
+                    assertions.append(dict(record_id=record_id, locator=f"{locator}/pubmed/{j}",
                                            claim={"publication_xref": str(pmid)}))
             if "somatic" in record and type(record["somatic"]) is int and record["somatic"] in (0, 1):
-                assertions.append(dict(record_id=record["id"], locator=f"{locator}/somatic",
+                assertions.append(dict(record_id=record_id, locator=f"{locator}/somatic",
                                        claim={"source_somatic_flag": record["somatic"]}))
     transcript_state = ("UNKNOWN" if "transcript_consequences" not in row
                         or row["transcript_consequences"] is None else "NOT_FOUND")
