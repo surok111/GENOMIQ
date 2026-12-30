@@ -155,8 +155,9 @@ def fetch(edit, config: Config) -> Artifact:
     result = _run(command, timeout=config.timeout_seconds, env=env)
     if result.returncode != 0:
         raise LocalVepError("vep_nonzero_exit")
-    rows = _parse_json_lines(result.stdout, config.max_output_bytes)
-    raw = json.dumps(rows, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    _parse_json_lines(result.stdout, config.max_output_bytes)
+    # Preserve the exact stdout bytes as the immutable provider artifact.
+    raw = result.stdout
     return Artifact(
         url, config.cache_release, f"ensembl-vep/{software}",
         datetime.now(timezone.utc), raw,
@@ -170,7 +171,7 @@ def fetch(edit, config: Config) -> Artifact:
             "cache_release": config.cache_release,
             "software_release": software,
             "cache_directory_name": f"{config.species}/{config.cache_release}_{config.assembly}",
-            "fasta_sha256": edit.reference.sequence_sha256,
+            "reference_sequence_sha256": edit.reference.sequence_sha256,
             "adapter": ADAPTER,
             "parameters": {
                 "mane": True, "check_existing": True, "af": True,
