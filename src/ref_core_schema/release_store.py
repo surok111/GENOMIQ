@@ -16,7 +16,7 @@ def create_reference_release(conn,release:ReferenceRelease)->UUID:
 
 def add_release_member(conn,release_id:UUID,member:ReleaseMember)->UUID:
  conn.execute("""INSERT INTO ref_core.reference_release_member(member_id,release_id,member_kind,member_ref_id,artifact_sha256,byte_size,rights_assessment_id,rights_policy_version,rights_status,ordinal,metadata)
- VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(member.member_id,release_id,member.member_kind,member.member_id,member.artifact_sha256,member.byte_size,member.rights_assessment_id,member.rights_policy_version,member.rights_status,member.ordinal,Jsonb(dict(member.metadata))))
+ VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(member.member_id,release_id,member.member_kind,member.member_ref_id,member.artifact_sha256,member.byte_size,member.rights_assessment_id,member.rights_policy_version,member.rights_status,member.ordinal,Jsonb(dict(member.metadata))))
  return member.member_id
 
 def record_release_validation(conn,release_id:UUID,*,ruleset_version:str,outcome:str,report:dict,validated_by:str,validated_at)->UUID:
@@ -64,7 +64,7 @@ def get_reference_release(conn,release_id:UUID)->dict|None:
  if row is None:return None
  members=conn.execute("SELECT member_id,member_kind,member_ref_id,artifact_sha256,byte_size,rights_assessment_id,rights_policy_version,rights_status,ordinal,metadata FROM ref_core.reference_release_member WHERE release_id=%s ORDER BY ordinal",(release_id,)).fetchall()
  validations=conn.execute("SELECT validation_id,ruleset_version,outcome,report_sha256,validated_by,validated_at FROM ref_core.reference_release_validation WHERE release_id=%s ORDER BY validated_at,validation_id",(release_id,)).fetchall()
- return {"release":dict(zip(("release_id","release_key","version","purpose","status","parent_release_id","metadata","created_by","created_at","published_at"),row)),"members":[dict(zip(("member_id","member_kind","member_id_ref","artifact_sha256","byte_size","rights_assessment_id","rights_policy_version","rights_status","ordinal","metadata"),m)) for m in members],"validations":[dict(zip(("validation_id","ruleset_version","outcome","report_sha256","validated_by","validated_at"),v)) for v in validations]}
+ return {"release":dict(zip(("release_id","release_key","version","purpose","status","parent_release_id","metadata","created_by","created_at","published_at"),row)),"members":[dict(zip(("member_id","member_kind","member_ref_id","artifact_sha256","byte_size","rights_assessment_id","rights_policy_version","rights_status","ordinal","metadata"),m)) for m in members],"validations":[dict(zip(("validation_id","ruleset_version","outcome","report_sha256","validated_by","validated_at"),v)) for v in validations]}
 
 def get_run(conn,run_id:UUID)->dict|None:
  row=conn.execute("SELECT run_id,schema_version,operation,engine_name,engine_version,build_digest,reference_release_id,parameters,environment,requested_by,manifest_digest,status,error_code,status_reason,created_at,started_at,completed_at FROM ref_core.run_manifest WHERE run_id=%s",(run_id,)).fetchone()
@@ -83,4 +83,8 @@ def compare_runs(conn,left_run_id:UUID,right_run_id:UUID)->dict:
  input_equal=signatures(left,"inputs","input_id")==signatures(right,"inputs","input_id")
  output_equal=signatures(left,"outputs","output_id")==signatures(right,"outputs","output_id")
  comparable=(a["schema_version"]==b["schema_version"])
- return {"status":"EXACT_MATCH" if comparable and input_equal and output_equal else ("CHANGED" if comparable else "INCOMPARABLE"),"inputs_equal":input_equal,"outputs_equal":output_equal,"engine_equal":(a["engine_name"],a["engine_version"],a["build_digest"])==(b["engine_name"],b["engine_version"],b["build_digest"]),"parameters_equal":a["parameters"]==b["parameters"],"reference_release_equal":a["reference_release_id"]==b["reference_release_id"]}
+ engine_equal=(a["engine_name"],a["engine_version"],a["build_digest"])==(b["engine_name"],b["engine_version"],b["build_digest"])
+ parameters_equal=a["parameters"]==b["parameters"]
+ release_equal=a["reference_release_id"]==b["reference_release_id"]
+ exact=comparable and input_equal and output_equal and engine_equal and parameters_equal and release_equal
+ return {"status":"EXACT_MATCH" if exact else ("CHANGED" if comparable else "INCOMPARABLE"),"inputs_equal":input_equal,"outputs_equal":output_equal,"engine_equal":engine_equal,"parameters_equal":parameters_equal,"reference_release_equal":release_equal}
