@@ -26,6 +26,15 @@ class LocalProcessLimitTest(unittest.TestCase):
         self.assertEqual(result.stdout, b"abc")
         self.assertEqual(result.stderr, b"ok")
 
+    def test_success_diagnostics_are_truncated_with_total_size_retained(self):
+        bounded = Local(sys.executable, self.local.cache, self.local.fasta, timeout=2,
+                        max_output_bytes=1024, max_stderr_bytes=8192)
+        result, _ = bounded._invoke(
+            [sys.executable, "-c", "import sys; sys.stderr.write('x'*6000)"]
+        )
+        self.assertEqual(len(result.stderr), 4097)
+        self.assertEqual(result.stderr_size, 6000)
+
     def test_stdout_limit_is_enforced(self):
         with self.assertRaises(ExecutionError) as caught:
             self.local._invoke([sys.executable, "-c", "import sys; sys.stdout.write('x'*1000000)"])
