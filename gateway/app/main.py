@@ -44,6 +44,16 @@ def _log_worker_exit(task: asyncio.Task[None]) -> None:
         logger.critical("worker_crashed", error_class=type(exc).__name__, status="failed")
 
 
+def _log_annotation_recovery(task: asyncio.Task[int]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error("annotation_startup_recovery_failed", error_class=type(exc).__name__)
+    else:
+        logger.info("annotation_startup_recovery_completed", recovered=task.result())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Startup
@@ -56,6 +66,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     worker_task.add_done_callback(_log_worker_exit)
     app.state.worker_task = worker_task
 
+    # Annotation requests live in PostgreSQL independently of this process.
+    # Resume PENDING/RUNNING requests in a thread so startup remains responsive.
+    from app.api.annotations import recover_pending
+
+    annotation_recovery_task = asyncio.create_task(
+        asyncio.to_thread(recover_pending), name="annotation-startup-recovery"
+    )
+    annotation_recovery_task.add_done_callback(_log_annotation_recovery)
+    app.state.annotation_recovery_task = annotation_recovery_task
+
     try:
         yield
     finally:
@@ -65,6 +85,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await asyncio.wait_for(worker_task, timeout=SHUTDOWN_GRACE_SECONDS + 5)
         except (TimeoutError, asyncio.CancelledError):
             logger.warning("worker_shutdown_timeout", status="cancelled", error_class="TimeoutError")
+        try:
+            await asyncio.wait_for(annotation_recovery_task, timeout=SHUTDOWN_GRACE_SECONDS + 5)
+        except (TimeoutError, asyncio.CancelledError):
+            logger.warning("annotation_recovery_shutdown_timeout", status="cancelled",
+                           error_class="TimeoutError")
+        except Exception as exc:
+            logger.warning("annotation_recovery_shutdown_failed", error_class=type(exc).__name__)
         await close_redis()
         await engine.dispose()
         shutdown_telemetry()

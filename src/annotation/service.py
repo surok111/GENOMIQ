@@ -88,6 +88,24 @@ def status(conn, request_id):
                 object_type=payload["object_type"])
 
 
+def recoverable(conn):
+    """Return requests with no terminal attempt event; safe to recheck under the session lock."""
+    rows = conn.execute("""
+        SELECT r.request_id
+        FROM wes_wgs.annotation_request r
+        LEFT JOIN LATERAL (
+            SELECT phase
+            FROM wes_wgs.annotation_request_event e
+            WHERE e.request_id = r.request_id
+            ORDER BY e.attempt DESC, e.phase DESC
+            LIMIT 1
+        ) latest ON TRUE
+        WHERE latest.phase IS NULL OR latest.phase = 1
+        ORDER BY r.created_at, r.request_id
+        """)
+    return [row[0] for row in rows]
+
+
 @contextmanager
 def _exclusive(conn, request_id):
     if not conn.autocommit or conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:

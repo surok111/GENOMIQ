@@ -124,6 +124,39 @@ class AnnotationTest(unittest.TestCase):
 
         return Fixture(sys.executable, root, self.paths[0]), info, script
 
+    def test_migration_0010_upgrades_postgresql_16_from_0009(self):
+        admin = test_database_url()
+        host, port, _ = database_identity(admin)
+        if host != "loopback" or port == "5432":
+            raise AssertionError("requires dedicated PostgreSQL 16 test cluster")
+        name = "test_annotation_upgrade_" + uuid.uuid4().hex
+        url = urlsplit(admin)._replace(path="/" + name).geturl()
+        with psycopg.connect(admin, autocommit=True) as control:
+            control.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            with psycopg.connect(url) as conn:
+                self.assertEqual(conn.info.server_version // 10000, 16)
+                applied = upgrade(conn, target="0009_annotation")
+                self.assertEqual(applied[-1], "0009_annotation")
+                self.assertEqual(
+                    conn.execute("SELECT to_regclass('wes_wgs.annotation_run')").fetchone()[0],
+                    "wes_wgs.annotation_run",
+                )
+                added = upgrade(conn)
+                self.assertEqual(added, ["0010_annotation_requests"])
+                self.assertEqual(upgrade(conn), [])
+                for table in ("annotation_request", "annotation_request_event", "annotation_evidence"):
+                    self.assertIsNotNone(
+                        conn.execute("SELECT to_regclass(%s)", ("wes_wgs." + table,)).fetchone()[0]
+                    )
+                self.assertEqual(
+                    conn.execute("SELECT version FROM wes_wgs.schema_migration ORDER BY version DESC LIMIT 1").fetchone()[0],
+                    "0010_annotation_requests",
+                )
+        finally:
+            with psycopg.connect(admin, autocommit=True) as control:
+                control.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
     def test_local_execution_and_offline_reprocessing(self):
         config, info, script = self.local_fixture()
         rid = service.submit(self.conn, outcome=self.outcome, key="offline")
@@ -162,6 +195,36 @@ class AnnotationTest(unittest.TestCase):
         script.write_text("import time; time.sleep(3)")
         timeout = annotate(self.conn, self.outcome, self.reader, local=replace(config, timeout=0.1))
         self.assertEqual(timeout["output"]["reason"], "local_timeout")
+
+    def test_gateway_startup_recovers_pending_requests(self):
+        rid = service.submit(self.conn, object_type="CNV", key="gateway-startup-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        from gateway.app.api.annotations import recover_pending
+        with patch.dict(os.environ, {"WES_WGS_DATABASE_URL": self.url}):
+            self.assertEqual(recover_pending(), 1)
+        state = service.status(self.conn, rid)
+        self.assertEqual(state["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in state["events"]],
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
+
+    def test_recovery_after_executor_connection_restart(self):
+        rid = service.submit(self.conn, object_type="CNV", key="restart-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        self.conn.close()
+        with psycopg.connect(self.url, autocommit=True) as restarted:
+            recovered = service.execute(restarted, rid)
+            events = service.status(restarted, rid)["events"]
+        self.assertEqual(recovered["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in events],
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
 
     def test_request_interruption_and_conflict(self):
         rid = service.submit(self.conn, object_type="CNV", key="unsupported")
@@ -249,6 +312,7 @@ class AnnotationTest(unittest.TestCase):
             r = requests.Response()
             r.status_code = code
             r._content = data
+            r._content_consumed = True
             r.headers["Retry-After"] = "0"
             return r
         versions = [reply(b'{"releases":[116]}'), reply(b'{"release":116}')]
