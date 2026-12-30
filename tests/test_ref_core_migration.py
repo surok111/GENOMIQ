@@ -183,6 +183,50 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
             with self.assertRaises(RegistryConflict):
                 register_object(conn, GenomicObject(object_id, ObjectType.SNV, (conflicting,), created_at=now))
 
+    def test_incomplete_representation_is_rejected_at_commit(self):
+        import psycopg
+
+        object_id, representation_id = uuid.uuid4(), uuid.uuid4()
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            with self.assertRaises(psycopg.errors.CheckViolation):
+                with conn.transaction():
+                    conn.execute(
+                        "INSERT INTO ref_core.genomic_object(object_id, object_type) VALUES (%s, 'SNV')",
+                        (object_id,),
+                    )
+                    conn.execute("""
+                        INSERT INTO ref_core.object_representation(
+                            representation_id, object_id, object_type, representation_type,
+                            schema_version, payload_sha256, valid_from
+                        ) VALUES (%s, %s, 'SNV', 'sequence_edit', '1', %s, now())
+                    """, (representation_id, object_id, "a" * 64))
+
+    def test_typed_representation_payload_is_append_only(self):
+        import psycopg
+        from datetime import datetime, timezone
+        from genomic_domain import GenomicObject, ObjectRepresentation, ObjectType, ReferenceContext, SequenceEdit, SNVRepresentation
+        from ref_core_schema.registry import register_object
+
+        object_id, representation_id = uuid.uuid4(), uuid.uuid4()
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        reference = ReferenceContext(sequence_accession="NC_000001.11", sequence_version="11")
+        rep = ObjectRepresentation(
+            id=representation_id, object_id=object_id, representation_type="sequence_edit",
+            schema_version="1", payload=SNVRepresentation(SequenceEdit("NC_000001.11", 10, "A", "G", "11")),
+            reference_context=reference, valid_from=now, created_at=now,
+        )
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            register_object(conn, GenomicObject(object_id, ObjectType.SNV, (rep,), created_at=now))
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                with conn.transaction():
+                    conn.execute(
+                        "UPDATE ref_core.sequence_edit_representation SET inserted_sequence = 'T' "
+                        "WHERE representation_id = %s",
+                        (representation_id,),
+                    )
+
     def test_relationship_rule_rejects_invalid_direction(self):
         import psycopg
 
