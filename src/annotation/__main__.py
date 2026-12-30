@@ -33,6 +33,7 @@ def execute(conn, args):
 
     with open_registered_reference(conn, outcome.reference.release_id, fasta_path=args.fasta,
                                    index_path=args.fai, index_id=args.index_id) as reader:
+        config = None
         if args.command == "run-local":
             config = local_vep.Config(
                 executable=args.vep_executable,
@@ -41,8 +42,8 @@ def execute(conn, args):
                 fasta_path=args.fasta,
                 timeout_seconds=args.timeout_seconds,
             )
-            artifact = local_vep.fetch(outcome.result_edit, config)
-        return annotate(conn, outcome, reader, online=args.command == "run", artifact=artifact)
+        return annotate(conn, outcome, reader, online=args.command == "run",
+                        artifact=artifact, local_config=config)
 
 
 def main(argv=None):
