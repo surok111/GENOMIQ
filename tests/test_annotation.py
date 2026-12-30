@@ -163,6 +163,20 @@ class AnnotationTest(unittest.TestCase):
         timeout = annotate(self.conn, self.outcome, self.reader, local=replace(config, timeout=0.1))
         self.assertEqual(timeout["output"]["reason"], "local_timeout")
 
+    def test_recovery_after_executor_connection_restart(self):
+        rid = service.submit(self.conn, object_type="CNV", key="restart-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        self.conn.close()
+        with psycopg.connect(self.url, autocommit=True) as restarted:
+            recovered = service.execute(restarted, rid)
+            events = service.status(restarted, rid)["events"]
+        self.assertEqual(recovered["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in events],
+                         [(1, "FAILED", "interrupted"), (2, "UNSUPPORTED", "unsupported_object_type")])
+
     def test_request_interruption_and_conflict(self):
         rid = service.submit(self.conn, object_type="CNV", key="unsupported")
         with self.assertRaises(service.Conflict):
