@@ -147,6 +147,13 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False, local_config
     claims = []
     reference_snapshot = None
     parameters = {"mane": True}
+    if local_config is not None:
+        parameters = {
+            "mane": True, "check_existing": True, "af": True,
+            "cache": True, "offline": True, "format": "region",
+            "output": "json", "species": local_config.species,
+            "assembly": local_config.assembly, "cache_release": local_config.cache_release,
+        }
     edit = outcome.result_edit
     if outcome.status == NormalizationStatus.UNSUPPORTED:
         status, output = "UNSUPPORTED", {"reason": "unsupported_input"}
