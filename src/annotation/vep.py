@@ -39,8 +39,8 @@ class Artifact:
                 or not isinstance(self.url, str) or not self.url):
             raise ValueError("versioned artifact metadata required")
         if (not isinstance(self.provenance, dict)
-                or {"provider", "dataset", "url", "release", "software", "cache", "sha256"}
-                .intersection(self.provenance)):
+                or bool({"provider", "dataset", "url", "release", "software", "cache", "sha256"}
+                        & self.provenance.keys())):
             raise ValueError("artifact provenance contains invalid or reserved fields")
         if self.retrieved_at.utcoffset() is None or not isinstance(self.raw, bytes):
             raise ValueError("expected timestamp with timezone and raw bytes")
