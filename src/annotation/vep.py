@@ -98,10 +98,19 @@ def project(edit, artifact):
         if not (isinstance(terms, list) and terms and all(isinstance(x, str) and x for x in terms)
                 and all(isinstance(t[k], str) and t[k] for k in ("gene_id", "transcript_id"))):
             raise ValueError("invalid consequence")
-        transcript = {key: t[key] for key in ("gene_id", "transcript_id", "gene_symbol",
-                      "hgnc_id", "biotype", "consequence_terms", "mane_select", "amino_acids") if key in t}
+        transcript = {key: t[key] for key in
+                      ("gene_id", "transcript_id", "consequence_terms")}
+        # These VEP fields are optional. A JSON null means no supplied value,
+        # not a failed annotation and not a positive biological assertion.
+        for key in ("gene_symbol", "hgnc_id", "biotype", "mane_select", "amino_acids"):
+            value = t.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"invalid optional transcript field: {key}")
+            transcript[key] = value
         transcript.update(locator=f"/0/transcript_consequences/{i}",
-                          mane_state="PRESENT" if t.get("mane_select") else "UNKNOWN")
+                          mane_state="PRESENT" if transcript.get("mane_select") else "UNKNOWN")
         transcripts.append(transcript)
 
     colocated_items = row.get("colocated_variants")
