@@ -9,7 +9,7 @@ from wes_wgs_ingest.edit import NormalizationStatus
 from wes_wgs_ingest.identity import SemanticIdentity, require_same_identity, semantic_identity
 from wes_wgs_schema.repository import read_reference_release_manifest
 
-from . import vep
+from . import local_vep, vep
 
 VERSION = "annotation/2"
 
@@ -137,10 +137,12 @@ def saved_artifact(conn, run):
     )
 
 
-def annotate(conn, outcome, reader, *, artifact=None, online=False):
+def annotate(conn, outcome, reader, *, artifact=None, online=False, local_config=None):
     """Pass a trusted saved VEP response or explicitly opt in to remote lookup."""
-    if artifact is not None and online:
+    if artifact is not None and (online or local_config is not None):
         raise ValueError("choose a single source")
+    if online and local_config is not None:
+        raise ValueError("choose a single provider mode")
     identity = None
     claims = []
     reference_snapshot = None
@@ -173,7 +175,9 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False):
             }
             identity = verified
             vep.region_url(edit)
-            if online:
+            if local_config is not None:
+                artifact = local_vep.fetch(edit, local_config)
+            elif online:
                 artifact = vep.fetch(edit)
             if artifact is None:
                 status, output = "BLOCKED", {"reason": "source_unavailable"}
@@ -182,6 +186,8 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False):
                 status = "COMPLETED" if output["transcripts"] else "PARTIAL"
         except vep.Mismatch as exc:
             status, output = "BLOCKED", {"reason": str(exc)}
+        except local_vep.LocalVepError as exc:
+            status, output = "FAILED", {"reason": str(exc)}
         except requests.RequestException as exc:
             status, output = "FAILED", {"reason": type(exc).__name__}
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -204,10 +210,15 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False):
     manifest = dict(
         manifest_schema="genomiq.annotation-run/1",
         engine=VERSION,
-        adapter=(artifact.provenance.get("adapter", vep.ADAPTER) if artifact else vep.ADAPTER),
+        adapter=(artifact.provenance.get("adapter", vep.ADAPTER) if artifact
+                 else local_vep.ADAPTER if local_config is not None else vep.ADAPTER),
         parameters=parameters,
         requested_provider="Ensembl",
-        requested_dataset="human/vep/region",
+        requested_dataset=("human/vep/region/local-cache" if local_config is not None
+                           else "human/vep/region"),
+        requested_execution_mode=("LOCAL_OFFLINE" if local_config is not None
+                                  else "REMOTE_REST" if online else "SAVED_ARTIFACT"),
+        requested_cache_release=(local_config.cache_release if local_config is not None else None),
         normalized=json.loads(outcome.to_json()),
         semantic_key=key,
         reference=reference_snapshot,
