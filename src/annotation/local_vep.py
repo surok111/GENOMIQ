@@ -17,7 +17,7 @@ from typing import Sequence
 from .vep import Artifact, region_url
 
 ADAPTER = "ensembl-vep-local-cache/1"
-_VERSION = re.compile(r"ensembl[- ]vep(?:\s+version)?\s+(\d+(?:\.\d+)*)", re.I)
+_VERSION = re.compile(r"ensembl[- ]vep\s*[:=]?\s*(?:version\s*)?v?(\d+(?:\.\d+)*)", re.I)
 
 
 class LocalVepError(RuntimeError):
