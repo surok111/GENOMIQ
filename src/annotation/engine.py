@@ -1,0 +1,168 @@
+"""Atomic snapshot ingestion and annotation. Network access is always explicit."""
+import hashlib
+import json
+
+import requests
+from psycopg.types.json import Jsonb
+
+from wes_wgs_ingest.edit import NormalizationStatus
+from wes_wgs_ingest.identity import SemanticIdentity, require_same_identity, semantic_identity
+from wes_wgs_schema.repository import read_reference_release_manifest
+
+from . import vep
+
+VERSION = "annotation/1"
+
+
+def _digest(document):
+    raw = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def query(conn, run_id):
+    row = conn.execute("""
+        SELECT r.semantic_key, r.manifest, e.status, e.output, r.created_at,
+               a.retrieved_at, a.rights, r.artifact_id
+        FROM wes_wgs.annotation_run r JOIN wes_wgs.annotation_event e USING (run_id)
+        LEFT JOIN wes_wgs.annotation_artifact a USING (artifact_id)
+        WHERE r.run_id = %s ORDER BY e.step DESC LIMIT 1
+        """, (run_id,)).fetchone()
+    if not row:
+        raise KeyError(run_id)
+    key, manifest, status, output, created, retrieved, rights, artifact_id = row
+    claims = conn.execute("""
+        SELECT record_id, locator, claim FROM wes_wgs.annotation_assertion
+        WHERE run_id = %s ORDER BY locator
+        """, (run_id,))
+    return dict(run_id=run_id, semantic_key=key, manifest=manifest, status=status,
+                output=output, created_at=created.isoformat(), artifact_id=artifact_id,
+                retrieved_at=retrieved.isoformat() if retrieved else None, rights=rights,
+                assertions=[dict(record_id=r, locator=l, claim=c) for r, l, c in claims])
+
+
+def history(conn, semantic_key):
+    return [r[0] for r in conn.execute("""
+        SELECT run_id FROM wes_wgs.annotation_run WHERE semantic_key = %s
+        ORDER BY created_at, run_id""", (semantic_key,))]
+
+
+def saved_artifact(conn, run):
+    """Reconstruct the original connector input without querying a moving release."""
+    source = run["manifest"]["source"]
+    if not source or not run["artifact_id"]:
+        raise ValueError("this run has no saved source")
+    row = conn.execute("""
+        SELECT retrieved_at, payload FROM wes_wgs.annotation_artifact WHERE artifact_id=%s
+        """, (run["artifact_id"],)).fetchone()
+    if (not row or _digest(source) != run["artifact_id"]
+            or hashlib.sha256(row[1]).hexdigest() != source["sha256"]):
+        raise ValueError("saved source does not match run manifest")
+    return vep.Artifact(source["url"], source["release"], source["software"], row[0], row[1])
+
+
+def annotate(conn, outcome, reader, *, artifact=None, online=False):
+    """Pass a trusted saved VEP response or explicitly opt in to remote lookup."""
+    if artifact is not None and online:
+        raise ValueError("choose a single source")
+    identity = None
+    claims = []
+    edit = outcome.result_edit
+    if outcome.status == NormalizationStatus.UNSUPPORTED:
+        status, output = "UNSUPPORTED", {"reason": "unsupported_input"}
+    elif edit is None:
+        status, output = "BLOCKED", {"reason": outcome.status.value}
+    else:
+        try:
+            verified = semantic_identity(outcome, reader=reader)
+            context = edit.reference
+            with conn.transaction():
+                registered = read_reference_release_manifest(conn, context.release_id)
+            if not registered or registered[2] != context.manifest_sha256:
+                raise vep.Mismatch("unregistered_reference")
+            reference = json.loads(registered[1])
+            if (reference["assembly"] != context.assembly or reference["species"] != "NCBITaxon:9606"
+                    or not any(c["name"] == context.contig and c["sha256"] == context.sequence_sha256
+                               and c["length"] == context.length for c in reference["contigs"])):
+                raise vep.Mismatch("reference_mismatch")
+            identity = verified
+            vep.region_url(edit)
+            if online:
+                artifact = vep.fetch(edit)
+            if artifact is None:
+                status, output = "BLOCKED", {"reason": "source_unavailable"}
+            else:
+                output, claims = vep.project(edit, artifact)
+                status = "COMPLETED" if output["transcripts"] else "PARTIAL"
+        except vep.Mismatch as exc:
+            status, output = "BLOCKED", {"reason": str(exc)}
+        except requests.RequestException as exc:
+            status, output = "FAILED", {"reason": type(exc).__name__}
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            status = "BLOCKED" if identity is None else "FAILED"
+            output = {"reason": "invalid_normalization" if identity is None else "invalid_response",
+                      "error_type": type(exc).__name__}
+
+    key = identity.key if identity else None
+    source = None
+    artifact_id = None
+    if artifact is not None:
+        source = dict(provider="Ensembl", dataset="human/vep/region", url=artifact.url,
+                      release=artifact.release, software=artifact.software, cache="UNKNOWN",
+                      sha256=hashlib.sha256(artifact.raw).hexdigest())
+        artifact_id = _digest(source)
+    manifest = dict(engine=VERSION, adapter=vep.ADAPTER, parameters={"mane": 1},
+                    requested_provider="Ensembl", requested_dataset="human/vep/region",
+                    normalized=json.loads(outcome.to_json()), semantic_key=key, source=source)
+    # Identical bytes under the same release reuse the first retrieval event.
+    run_id = _digest([manifest, status, output.get("reason")])
+    with conn.transaction():
+        if identity:
+            reader.check_unchanged()
+            conn.execute("""
+                INSERT INTO wes_wgs.semantic_edit_v1
+                    (semantic_key, profile, sequence_sha256, start_interbase, end_interbase, replacement)
+                VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
+                """, (key, identity.profile, identity.sequence_sha256, identity.start,
+                      identity.end, identity.replacement))
+            stored = conn.execute("""
+                SELECT profile, sequence_sha256, start_interbase, end_interbase, replacement
+                FROM wes_wgs.semantic_edit_v1 WHERE semantic_key = %s""", (key,)).fetchone()
+            if not stored:
+                raise ValueError("semantic tuple exists under another key")
+            require_same_identity(key, SemanticIdentity(*stored), identity)
+            conn.execute("""
+                INSERT INTO wes_wgs.edit_context_v1
+                    (semantic_key,reference_sequence_id,release_id,contig_name)
+                VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING
+                """, (key, registered[0], context.release_id, context.contig))
+        if artifact:
+            conn.execute("""
+                INSERT INTO wes_wgs.annotation_artifact
+                    (artifact_id, provider, dataset, release, source_url, retrieved_at, rights, sha256, payload)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (artifact_id) DO NOTHING
+                """, (artifact_id, source["provider"], source["dataset"], artifact.release,
+                      artifact.url, artifact.retrieved_at, Jsonb(vep.RIGHTS), source["sha256"], artifact.raw))
+        inserted = conn.execute("""
+            INSERT INTO wes_wgs.annotation_run (run_id,semantic_key,artifact_id,manifest)
+            VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING run_id
+            """, (run_id, key, artifact_id, Jsonb(manifest))).fetchone()
+        if inserted:
+            conn.execute("""
+                INSERT INTO wes_wgs.annotation_event (run_id,step,status)
+                VALUES (%s,0,'PENDING'),(%s,1,'RUNNING')""", (run_id, run_id))
+            if claims:
+                with conn.cursor() as cur:
+                    cur.executemany("""
+                        INSERT INTO wes_wgs.annotation_assertion
+                        (run_id,semantic_key,artifact_id,locator,record_id,claim)
+                        VALUES (%s,%s,%s,%s,%s,%s)""", [
+                            (run_id, key, artifact_id, c["locator"], c["record_id"], Jsonb(c["claim"]))
+                            for c in claims])
+            conn.execute("""
+                INSERT INTO wes_wgs.annotation_event (run_id,step,status,output)
+                VALUES (%s,2,%s,%s)""", (run_id, status, Jsonb(output)))
+        saved = query(conn, run_id)
+        if (saved["manifest"] != manifest or saved["status"] != status
+                or saved["output"] != output or saved["artifact_id"] != artifact_id):
+            raise ValueError("conflicting replay for saved annotation")
+        return saved

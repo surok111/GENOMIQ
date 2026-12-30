@@ -242,6 +242,12 @@ OMIM: при наличии `OMIM_API_KEY` (https://omim.org/api) использ
 
 ## API Gateway
 
+Из корня репозитория `python -m pytest -q` по умолчанию запускает только тесты gateway.
+Корневой `pytest.ini` ставит каталог `gateway` перед корневым `app.py` при импорте пакета `app`.
+Для основного набора используйте `python -m unittest discover -s tests -v` с настроенным
+тестовым PostgreSQL 16 и `TEST_DATABASE_URL`. Для запуска обоих наборов через pytest
+в этом же окружении укажите оба каталога явно — `python -m pytest -q gateway/tests tests`.
+
 Код из `genomiq-api-gateway` лежит в `gateway/`. Это приём запросов от лабораторной системы: `POST /v1/genomic-interpretations` ставит задачу в Redis, воркер пишет статус в БД. Веб-интерпретатор (`app.py`, `run.py`) остаётся отдельной точкой входа. Воркер вызывает `MockAIService` при `USE_MOCK_AI=true` (MTHFR C677T по подстрокам CT/TT/CC в `raw_data`). Для демо используйте `"raw_data": "rs1801133:CT"`. Подключение к `src/interpreter.py` — следующий шаг.
 
 По умолчанию база задач — SQLite (`gateway/genomiq.db`); Redis нужен для очереди и rate limiting. Для PostgreSQL задайте `GATEWAY_DATABASE_URL`. Это не `DATABASE_URL` и не база знаний. Полная памятка по файлам, запуску и вехам: [docs/GENOMIQ_GATEWAY_GUIDE.md](docs/GENOMIQ_GATEWAY_GUIDE.md).
