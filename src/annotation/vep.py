@@ -84,7 +84,18 @@ def project(edit, artifact):
     alt = edit.alt or "-"
     binding = dict(assembly_name="GRCh38", seq_region_name=edit.reference.contig.removeprefix("chr"),
                    strand=1, start=edit.start+1, end=edit.end, allele_string=f"{edit.ref or '-'}/{alt}")
-    if artifact.url != region_url(edit) or any(row.get(k) != v for k, v in binding.items()):
+    # Python equality is deliberately insufficient here: True == 1 and
+    # 1.0 == 1. Provider coordinates and strand must be literal JSON integers,
+    # while identifiers and allele spelling must be literal strings.
+    integer_fields = ("start", "end", "strand")
+    string_fields = ("assembly_name", "seq_region_name", "allele_string")
+    if artifact.url != region_url(edit):
+        raise Mismatch("vep_binding_mismatch")
+    if any(type(row.get(key)) is not int for key in integer_fields):
+        raise Mismatch("vep_binding_mismatch")
+    if any(not isinstance(row.get(key), str) for key in string_fields):
+        raise Mismatch("vep_binding_mismatch")
+    if any(row.get(key) != value for key, value in binding.items()):
         raise Mismatch("vep_binding_mismatch")
 
     transcripts, observations, assertions, xrefs = [], [], [], []
@@ -92,7 +103,7 @@ def project(edit, artifact):
     if transcript_items is None:
         transcript_items = []
     for i, t in _records(transcript_items):
-        if t.get("variant_allele") != alt:
+        if not isinstance(t.get("variant_allele"), str) or t["variant_allele"] != alt:
             raise Mismatch("transcript_allele_mismatch")
         terms = t["consequence_terms"]
         if not (isinstance(terms, list) and terms and all(isinstance(x, str) and x for x in terms)
