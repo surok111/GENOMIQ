@@ -143,10 +143,67 @@ class CanonicalIdentityPersistenceTest(unittest.TestCase):
                 "identity_id, representation_id, object_id, object_type, profile_id, "
                 "canonical_key, canonical_bytes) VALUES (%s,%s,%s,%s,%s,%s,%s)",
                 (uuid.uuid4(), other_rep.id, object_id, identity.object_type, identity.profile,
-                 identity.key, b'{"deliberately":"different"}\\n'),
+                 identity.key, b'{"deliberately":"different"}\n'),
             )
             with self.assertRaises(CanonicalDigestCollision):
                 lookup_canonical_identity(conn, identity)
+
+    def test_same_canonical_identity_across_objects_is_ambiguous(self):
+        import psycopg
+
+        first_object, second_object = uuid.uuid4(), uuid.uuid4()
+        first_rep = self._representation(first_object)
+        second_rep = self._representation(second_object)
+        identity = canonical_identity(first_rep)
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            register_object(conn, GenomicObject(first_object, ObjectType.SNV, (first_rep,)))
+            register_object(conn, GenomicObject(second_object, ObjectType.SNV, (second_rep,)))
+            persist_canonical_identity(conn, first_rep, identity)
+            persist_canonical_identity(conn, second_rep, canonical_identity(second_rep))
+            result = lookup_canonical_identity(conn, identity)
+            self.assertEqual(result.status.value, "AMBIGUOUS")
+            self.assertEqual(set(result.object_ids), {first_object, second_object})
+
+    def test_concurrent_idempotent_registration_returns_one_identity_id(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import psycopg
+
+        object_id = uuid.uuid4()
+        rep = self._representation(object_id)
+        identity = canonical_identity(rep)
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            register_object(conn, GenomicObject(object_id, ObjectType.SNV, (rep,)))
+
+        def persist_once(_):
+            with psycopg.connect(self.url) as conn:
+                return persist_canonical_identity(conn, rep, identity)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(persist_once, range(2))
+        self.assertEqual(first, second)
+        with psycopg.connect(self.url) as conn:
+            count = conn.execute(
+                "SELECT count(*) FROM ref_core.canonical_identity WHERE representation_id = %s",
+                (rep.id,),
+            ).fetchone()[0]
+            self.assertEqual(count, 1)
+
+    def test_representation_history_is_append_only(self):
+        import psycopg
+
+        object_id = uuid.uuid4()
+        rep = self._representation(object_id)
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            register_object(conn, GenomicObject(object_id, ObjectType.SNV, (rep,)))
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                conn.execute(
+                    "UPDATE ref_core.object_representation SET valid_from = valid_from "
+                    "WHERE representation_id = %s",
+                    (rep.id,),
+                )
 
 
 if __name__ == "__main__":
