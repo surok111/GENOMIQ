@@ -7,7 +7,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from annotation import local_vep
+from annotation import local_vep, vep
 
 
 class LocalVepTest(unittest.TestCase):
@@ -71,6 +71,23 @@ class LocalVepTest(unittest.TestCase):
         self.assertEqual(artifact.provenance["software_release"], "116.0")
         self.assertEqual(artifact.provenance["cache_release"], "116")
         self.assertEqual(json.loads(artifact.raw), self.row)
+
+    def test_local_jsonl_uses_pinned_assembly_when_cli_omits_it(self):
+        row = dict(self.row)
+        row.pop("assembly_name")
+
+        def run(args, **kwargs):
+            if args[-1] == "--help":
+                return self._completed(args, stdout=b"ensembl-vep 116.0")
+            return self._completed(args, stdout=(json.dumps(row) + "\\n").encode())
+
+        with patch("annotation.local_vep.subprocess.run", side_effect=run):
+            artifact = local_vep.fetch(self.edit, self.config)
+        output, assertions = vep.project(self.edit, artifact)
+        self.assertEqual(output["transcript_state"], "NOT_FOUND")
+        self.assertEqual(output["genes"], [])
+        self.assertEqual(assertions, [])
+        self.assertEqual(artifact.raw, (json.dumps(row) + "\\n").encode())
 
     def test_release_mismatch_fails_before_annotation(self):
         def run(args, **kwargs):
