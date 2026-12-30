@@ -48,7 +48,7 @@ def _json_mapping(value: Mapping[str,Any], name: str) -> None:
 @dataclass(frozen=True,slots=True)
 class ReleaseMember:
     member_kind: str
-    member_id: UUID
+    member_ref_id: UUID
     artifact_sha256: str
     byte_size: int
     rights_assessment_id: UUID
