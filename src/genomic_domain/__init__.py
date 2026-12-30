@@ -370,11 +370,12 @@ class ObjectRepresentation:
             # Non-coordinate payloads may still carry sequence context only when
             # a future schema explicitly defines that relationship.
             raise DomainValidationError("unexpected_reference_context")
-        object.__setattr__(self, "_validated_object_type", expected)
-
     @property
     def object_type(self) -> ObjectType:
-        return self._validated_object_type
+        for kind, cls in _PAYLOAD_TYPES.items():
+            if isinstance(self.payload, cls):
+                return kind
+        raise DomainValidationError("unsupported_representation_payload")
 
 
 @dataclass(frozen=True, slots=True)
