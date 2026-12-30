@@ -43,6 +43,7 @@ def _nonempty(value: str, field_name: str) -> None:
 class SourceContext:
     ingestion_run_id: UUID
     artifact_id: UUID
+    staged_record_id: UUID
     rights_assessment_id: UUID
     rights_policy_version: str
     provider: str
