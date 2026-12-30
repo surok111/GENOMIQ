@@ -1,4 +1,5 @@
 """Contract tests for the local VEP adapter; no VEP binary or network required."""
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -88,6 +89,23 @@ class LocalVepTest(unittest.TestCase):
         self.assertEqual(output["genes"], [])
         self.assertEqual(assertions, [])
         self.assertEqual(artifact.raw, (json.dumps(row) + "\n").encode())
+
+    def test_rest_and_local_modes_produce_identical_projection(self):
+        def run(args, **kwargs):
+            if args[-1] == "--help":
+                return self._completed(args, stdout=b"ensembl-vep 116.0")
+            return self._completed(args, stdout=(json.dumps(self.row) + "\\n").encode())
+
+        with patch("annotation.local_vep.subprocess.run", side_effect=run):
+            local_artifact = local_vep.fetch(self.edit, self.config)
+        rest_artifact = vep.Artifact(
+            vep.region_url(self.edit), "116", "116.0",
+            datetime.now(timezone.utc), json.dumps([self.row]).encode(),
+        )
+        self.assertEqual(
+            vep.project(self.edit, local_artifact),
+            vep.project(self.edit, rest_artifact),
+        )
 
     def test_release_mismatch_fails_before_annotation(self):
         def run(args, **kwargs):
