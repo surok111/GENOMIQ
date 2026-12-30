@@ -85,9 +85,10 @@ class LocalVepTest(unittest.TestCase):
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
             artifact = local_vep.fetch(self.edit, self.config)
         output, assertions = vep.project(self.edit, artifact)
-        self.assertEqual(output["transcript_state"], "NOT_FOUND")
-        self.assertEqual(output["genes"], [])
-        self.assertEqual(assertions, [])
+        self.assertEqual(output["transcript_state"], "PRESENT")
+        self.assertEqual(output["genes"], ["ENSG000001"])
+        self.assertEqual(output["observations"][0]["frequency"], 0.12)
+        self.assertEqual(assertions[0]["claim"], {"source_somatic_flag": 1})
         self.assertEqual(artifact.raw, (json.dumps(row) + "\n").encode())
 
     def test_rest_and_local_modes_produce_identical_projection(self):
