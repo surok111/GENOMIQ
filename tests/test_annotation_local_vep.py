@@ -70,7 +70,7 @@ class LocalVepTest(unittest.TestCase):
         self.assertEqual(artifact.provenance["execution_mode"], "LOCAL_OFFLINE")
         self.assertEqual(artifact.provenance["software_release"], "116.0")
         self.assertEqual(artifact.provenance["cache_release"], "116")
-        self.assertEqual(json.loads(artifact.raw), [self.row])
+        self.assertEqual(json.loads(artifact.raw), self.row)
 
     def test_release_mismatch_fails_before_annotation(self):
         def run(args, **kwargs):
