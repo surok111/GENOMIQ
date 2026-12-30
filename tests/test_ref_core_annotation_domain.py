@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
