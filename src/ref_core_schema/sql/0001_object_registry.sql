@@ -96,8 +96,9 @@ CREATE TABLE ref_core.sv_representation (
         REFERENCES ref_core.object_representation(representation_id, object_type) ON DELETE RESTRICT,
     CHECK (
         (interval_sequence_accession IS NULL AND interval_start0 IS NULL AND interval_end0 IS NULL)
-        OR (btrim(interval_sequence_accession) <> '' AND interval_start0 >= 0
-            AND interval_end0 > interval_start0)
+        OR (interval_sequence_accession IS NOT NULL AND interval_start0 IS NOT NULL
+            AND interval_end0 IS NOT NULL AND btrim(interval_sequence_accession) <> ''
+            AND interval_start0 >= 0 AND interval_end0 > interval_start0)
     )
 );
 
@@ -111,7 +112,8 @@ CREATE TABLE ref_core.sv_breakend (
     uncertainty_end0 bigint,
     PRIMARY KEY (representation_id, ordinal),
     CHECK ((uncertainty_start0 IS NULL AND uncertainty_end0 IS NULL)
-        OR (uncertainty_start0 >= 0 AND uncertainty_end0 >= uncertainty_start0
+        OR (uncertainty_start0 IS NOT NULL AND uncertainty_end0 IS NOT NULL
+            AND uncertainty_start0 >= 0 AND uncertainty_end0 >= uncertainty_start0
             AND position0 BETWEEN uncertainty_start0 AND uncertainty_end0))
 );
 
@@ -156,9 +158,13 @@ CREATE TABLE ref_core.haplotype_representation (
 CREATE TABLE ref_core.haplotype_component (
     representation_id uuid NOT NULL REFERENCES ref_core.haplotype_representation(representation_id) ON DELETE RESTRICT,
     ordinal integer NOT NULL CHECK (ordinal > 0),
-    component_object_id uuid NOT NULL REFERENCES ref_core.genomic_object(object_id) ON DELETE RESTRICT,
+    component_object_id uuid NOT NULL,
+    component_object_type text NOT NULL CHECK (component_object_type IN
+        ('SNV','SMALL_INDEL','MNV','SV','CNV','REPEAT_EXPANSION')),
     PRIMARY KEY (representation_id, ordinal),
-    UNIQUE (representation_id, component_object_id)
+    UNIQUE (representation_id, component_object_id),
+    FOREIGN KEY (component_object_id, component_object_type)
+        REFERENCES ref_core.genomic_object(object_id, object_type) ON DELETE RESTRICT
 );
 
 CREATE TABLE ref_core.gene_representation (
@@ -188,7 +194,10 @@ CREATE TABLE ref_core.transcript_representation (
     object_type text NOT NULL DEFAULT 'TRANSCRIPT' CHECK (object_type = 'TRANSCRIPT'),
     accession text NOT NULL CHECK (btrim(accession) <> ''),
     version text NOT NULL CHECK (btrim(version) <> ''),
-    gene_object_id uuid NOT NULL REFERENCES ref_core.genomic_object(object_id) ON DELETE RESTRICT,
+    gene_object_id uuid NOT NULL,
+    gene_object_type text NOT NULL DEFAULT 'GENE' CHECK (gene_object_type = 'GENE'),
+    FOREIGN KEY (gene_object_id, gene_object_type)
+        REFERENCES ref_core.genomic_object(object_id, object_type) ON DELETE RESTRICT,
     FOREIGN KEY (representation_id, object_type)
         REFERENCES ref_core.object_representation(representation_id, object_type) ON DELETE RESTRICT
 );
@@ -198,8 +207,14 @@ CREATE TABLE ref_core.protein_representation (
     object_type text NOT NULL DEFAULT 'PROTEIN' CHECK (object_type = 'PROTEIN'),
     accession text NOT NULL CHECK (btrim(accession) <> ''),
     version text NOT NULL CHECK (btrim(version) <> ''),
-    transcript_object_id uuid REFERENCES ref_core.genomic_object(object_id) ON DELETE RESTRICT,
-    gene_object_id uuid REFERENCES ref_core.genomic_object(object_id) ON DELETE RESTRICT,
+    transcript_object_id uuid,
+    transcript_object_type text NOT NULL DEFAULT 'TRANSCRIPT' CHECK (transcript_object_type = 'TRANSCRIPT'),
+    gene_object_id uuid,
+    gene_object_type text NOT NULL DEFAULT 'GENE' CHECK (gene_object_type = 'GENE'),
+    FOREIGN KEY (transcript_object_id, transcript_object_type)
+        REFERENCES ref_core.genomic_object(object_id, object_type) ON DELETE RESTRICT,
+    FOREIGN KEY (gene_object_id, gene_object_type)
+        REFERENCES ref_core.genomic_object(object_id, object_type) ON DELETE RESTRICT,
     FOREIGN KEY (representation_id, object_type)
         REFERENCES ref_core.object_representation(representation_id, object_type) ON DELETE RESTRICT,
     CHECK (num_nonnulls(transcript_object_id, gene_object_id) >= 1)
@@ -561,6 +576,14 @@ BEGIN
     IF FOUND THEN
         SELECT count(*) INTO breakend_count FROM ref_core.sv_breakend
          WHERE representation_id = NEW.representation_id;
+        IF breakend_count = 0 AND NOT EXISTS (
+            SELECT 1 FROM ref_core.sv_representation
+             WHERE representation_id = NEW.representation_id
+               AND interval_sequence_accession IS NOT NULL
+        ) THEN
+            RAISE EXCEPTION 'SV representation requires breakends or an interval'
+                USING ERRCODE = '23514';
+        END IF;
         IF breakend_count > 0 AND NOT (
             (event IN ('DELETION','DUPLICATION','INVERSION','TRANSLOCATION') AND breakend_count = 2)
             OR (event = 'INSERTION' AND breakend_count IN (1,2))
