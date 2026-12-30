@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Mapping
@@ -94,7 +94,7 @@ class AnnotationItem:
     provenance: AnnotationProvenance
     reason_code: str | None = None
     taxonomy_version: str = TAXONOMY_VERSION
-    annotation_id: UUID = uuid4()
+    annotation_id: UUID = field(default_factory=uuid4)
 
     def __post_init__(self) -> None:
         if not self.taxonomy_version.strip():
