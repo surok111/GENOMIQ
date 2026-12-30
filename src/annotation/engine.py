@@ -11,7 +11,7 @@ from wes_wgs_schema.repository import read_reference_release_manifest
 
 from . import vep
 
-VERSION = "annotation/1"
+VERSION = "annotation/2"
 
 
 def _digest(document):
@@ -30,14 +30,20 @@ def query(conn, run_id):
     if not row:
         raise KeyError(run_id)
     key, manifest, status, output, created, retrieved, rights, artifact_id = row
-    claims = conn.execute("""
+    claims = [dict(record_id=r, locator=l, claim=c) for r, l, c in conn.execute("""
         SELECT record_id, locator, claim FROM wes_wgs.annotation_assertion
         WHERE run_id = %s ORDER BY locator
-        """, (run_id,))
-    return dict(run_id=run_id, semantic_key=key, manifest=manifest, status=status,
-                output=output, created_at=created.isoformat(), artifact_id=artifact_id,
-                retrieved_at=retrieved.isoformat() if retrieved else None, rights=rights,
-                assertions=[dict(record_id=r, locator=l, claim=c) for r, l, c in claims])
+        """, (run_id,))]
+    result = dict(run_id=run_id, semantic_key=key, manifest=manifest, status=status,
+                  output=output, created_at=created.isoformat(), artifact_id=artifact_id,
+                  retrieved_at=retrieved.isoformat() if retrieved else None, rights=rights,
+                  assertions=claims)
+    expected = manifest.get("result_sha256") if isinstance(manifest, dict) else None
+    if manifest.get("engine") == VERSION:
+        actual = _digest(dict(status=status, output=output, assertions=claims))
+        if not isinstance(expected, str) or actual != expected:
+            raise ValueError("saved annotation result integrity mismatch")
+    return result
 
 
 def history(conn, semantic_key):
@@ -47,17 +53,25 @@ def history(conn, semantic_key):
 
 
 def saved_artifact(conn, run):
-    """Reconstruct the original connector input without querying a moving release."""
-    source = run["manifest"]["source"]
-    if not source or not run["artifact_id"]:
+    """Reconstruct and verify the original connector input without network access."""
+    source = run["manifest"].get("source")
+    if not isinstance(source, dict) or not run["artifact_id"]:
         raise ValueError("this run has no saved source")
     row = conn.execute("""
-        SELECT retrieved_at, payload FROM wes_wgs.annotation_artifact WHERE artifact_id=%s
+        SELECT retrieved_at, payload, provider, dataset, release, source_url, sha256, rights
+        FROM wes_wgs.annotation_artifact WHERE artifact_id=%s
         """, (run["artifact_id"],)).fetchone()
-    if (not row or _digest(source) != run["artifact_id"]
-            or hashlib.sha256(row[1]).hexdigest() != source["sha256"]):
+    if not row:
+        raise ValueError("saved source is missing")
+    retrieved, payload, provider, dataset, release, source_url, sha256, rights = row
+    if (_digest(source) != run["artifact_id"]
+            or hashlib.sha256(payload).hexdigest() != source.get("sha256")
+            or sha256 != source.get("sha256")
+            or (provider, dataset, release, source_url) !=
+               (source.get("provider"), source.get("dataset"), source.get("release"), source.get("url"))
+            or rights != vep.RIGHTS):
         raise ValueError("saved source does not match run manifest")
-    return vep.Artifact(source["url"], source["release"], source["software"], row[0], row[1])
+    return vep.Artifact(source["url"], source["release"], source["software"], retrieved, payload)
 
 
 def annotate(conn, outcome, reader, *, artifact=None, online=False):
@@ -110,10 +124,13 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False):
                       release=artifact.release, software=artifact.software, cache="UNKNOWN",
                       sha256=hashlib.sha256(artifact.raw).hexdigest())
         artifact_id = _digest(source)
+    assertions = [dict(record_id=c["record_id"], locator=c["locator"], claim=c["claim"])
+                  for c in claims]
     manifest = dict(engine=VERSION, adapter=vep.ADAPTER, parameters={"mane": 1},
                     requested_provider="Ensembl", requested_dataset="human/vep/region",
                     normalized=json.loads(outcome.to_json()), semantic_key=key, source=source)
-    # Identical bytes under the same release reuse the first retrieval event.
+    manifest["result_sha256"] = _digest(dict(status=status, output=output, assertions=assertions))
+    # The run identity now commits to the complete projected result and assertions.
     run_id = _digest([manifest, status, output.get("reason")])
     with conn.transaction():
         if identity:
