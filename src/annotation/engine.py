@@ -196,7 +196,7 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False, local_config
         except vep.Mismatch as exc:
             status, output = "BLOCKED", {"reason": str(exc)}
         except local_vep.LocalVepError as exc:
-            status, output = "FAILED", {"reason": str(exc)}
+            status, output = "FAILED", {"reason": str(exc), **exc.diagnostics}
         except requests.RequestException as exc:
             status, output = "FAILED", {"reason": type(exc).__name__}
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
