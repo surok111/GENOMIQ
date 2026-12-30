@@ -1,5 +1,7 @@
 """Conformance tests for the typed genomic object domain contract."""
 from dataclasses import FrozenInstanceError
+import json
+from pathlib import Path
 from datetime import datetime, timezone
 import unittest
 from uuid import uuid4
@@ -56,6 +58,13 @@ def representation(object_id, payload, reference_context=REF):
 
 
 class GenomicDomainTest(unittest.TestCase):
+    def test_fixture_catalog_covers_every_declared_object_type(self):
+        path = Path(__file__).parent / "fixtures" / "genomic_domain" / "representations.json"
+        fixture = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(set(fixture["valid_payload_examples"]), {kind.value for kind in ObjectType})
+        self.assertEqual(fixture["schema_version"], "1")
+        self.assertTrue(fixture["invalid_examples"])
+
     def test_each_object_type_has_a_distinct_typed_payload(self):
         gene_id, transcript_id, component_id = uuid4(), uuid4(), uuid4()
         payloads = {
