@@ -42,7 +42,7 @@ CREATE TABLE ref_core.object_representation (
     object_type text NOT NULL,
     representation_type text NOT NULL CHECK (btrim(representation_type) <> ''),
     schema_version text NOT NULL CHECK (btrim(schema_version) <> ''),
-    payload_sha256 text NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}    supersedes_representation_id uuid,
+    payload_sha256 text NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (representation_id, object_id, object_type),
     FOREIGN KEY (object_id, object_type)
@@ -391,17 +391,9 @@ CREATE TRIGGER haplotype_component_immutable
 CREATE TRIGGER gene_representation_immutable
     BEFORE UPDATE OR DELETE ON ref_core.gene_representation
     FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
-CREATE TRIGGER genomic_region_representation_immutable
-    BEFORE UPDATE OR DELETE ON ref_core.genomic_region_representation
-    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
-CREATE TRIGGER transcript_representation_immutable
-    BEFORE UPDATE OR DELETE ON ref_core.transcript_representation
-    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
-CREATE TRIGGER protein_representation_immutable
-    BEFORE UPDATE OR DELETE ON ref_core.protein_representation
-    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
 ),
     reference_context jsonb,
+    valid_from timestamptz NOT NULL,
     supersedes_representation_id uuid,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (representation_id, object_id, object_type),
@@ -750,13 +742,4 @@ CREATE TRIGGER haplotype_component_immutable
     FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
 CREATE TRIGGER gene_representation_immutable
     BEFORE UPDATE OR DELETE ON ref_core.gene_representation
-    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
-CREATE TRIGGER genomic_region_representation_immutable
-    BEFORE UPDATE OR DELETE ON ref_core.genomic_region_representation
-    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
-CREATE TRIGGER transcript_representation_immutable
-    BEFORE UPDATE OR DELETE ON ref_core.transcript_representation
-    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
-CREATE TRIGGER protein_representation_immutable
-    BEFORE UPDATE OR DELETE ON ref_core.protein_representation
     FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
