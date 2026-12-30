@@ -90,8 +90,13 @@ def canonical_json_bytes(value: Any) -> bytes:
         if isinstance(item, dict):
             if not all(isinstance(key, str) for key in item):
                 raise IdentityUnresolved("canonical_object_keys_must_be_strings")
-            return {unicodedata.normalize("NFC", key): normalize(val)
-                    for key, val in item.items()}
+            normalized_items = {}
+            for key, val in item.items():
+                normalized_key = unicodedata.normalize("NFC", key)
+                if normalized_key in normalized_items:
+                    raise IdentityUnresolved("canonical_key_collision_after_unicode_normalization")
+                normalized_items[normalized_key] = normalize(val)
+            return normalized_items
         if isinstance(item, float):
             raise IdentityUnresolved("binary_float_not_allowed_in_canonical_payload")
         if item is None or isinstance(item, (bool, int)):
