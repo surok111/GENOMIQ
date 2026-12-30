@@ -274,7 +274,7 @@ CREATE TABLE ref_core.object_alias (
     external_identifier text NOT NULL CHECK (btrim(external_identifier) <> ''),
     source_release text,
     mapping_status text NOT NULL DEFAULT 'MATCHED'
-        CHECK (mapping_status IN ('MATCHED','AMBIGUOUS','UNSUPPORTED','NOT_FOUND','RETIRED')),
+        CHECK (mapping_status IN ('MATCHED','RETIRED')),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CHECK (source_release IS NULL OR btrim(source_release) <> '')
 );
