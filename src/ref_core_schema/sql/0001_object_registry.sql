@@ -45,6 +45,7 @@ CREATE TABLE ref_core.object_representation (
     supersedes_representation_id uuid,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE(representation_id, object_id, object_type),
+    UNIQUE(representation_id, object_type),
     FOREIGN KEY(object_id, object_type)
         REFERENCES ref_core.genomic_object(object_id, object_type) ON DELETE RESTRICT,
     FOREIGN KEY(supersedes_representation_id, object_id, object_type)
