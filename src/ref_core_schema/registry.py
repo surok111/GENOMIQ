@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import hashlib
+import json
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -56,13 +58,19 @@ def register_object(conn, genomic_object: GenomicObject) -> None:
 
         for rep in genomic_object.representations:
             context = Jsonb(asdict(rep.reference_context)) if rep.reference_context else None
+            payload_data = asdict(rep.payload)
+            payload_bytes = json.dumps(
+                payload_data, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                default=str,
+            ).encode("utf-8")
+            payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
             values = (
                 rep.id, rep.object_id, genomic_object.object_type.value,
-                rep.representation_type, rep.schema_version, context,
+                rep.representation_type, rep.schema_version, payload_sha256, context,
                 rep.valid_from, rep.supersedes_representation_id, rep.created_at,
             )
             existing_rep = conn.execute(
-                "SELECT object_id, object_type, representation_type, schema_version, "
+                "SELECT object_id, object_type, representation_type, schema_version, payload_sha256, "
                 "reference_context, valid_from, supersedes_representation_id "
                 "FROM ref_core.object_representation WHERE representation_id = %s",
                 (rep.id,),
@@ -71,19 +79,20 @@ def register_object(conn, genomic_object: GenomicObject) -> None:
                 conn.execute(
                     "INSERT INTO ref_core.object_representation("
                     "representation_id, object_id, object_type, representation_type, schema_version, "
-                    "reference_context, valid_from, supersedes_representation_id, created_at"
-                    ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "payload_sha256, reference_context, valid_from, supersedes_representation_id, created_at"
+                    ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     values,
                 )
                 _insert_payload(conn, rep)
             else:
                 expected = (
                     rep.object_id, genomic_object.object_type.value, rep.representation_type,
-                    rep.schema_version, asdict(rep.reference_context) if rep.reference_context else None,
+                    rep.schema_version, payload_sha256,
+                    asdict(rep.reference_context) if rep.reference_context else None,
                     rep.valid_from, rep.supersedes_representation_id,
                 )
-                actual_context = dict(existing_rep[4]) if existing_rep[4] is not None else None
-                actual = (*existing_rep[:4], actual_context, *existing_rep[5:])
+                actual_context = dict(existing_rep[5]) if existing_rep[5] is not None else None
+                actual = (*existing_rep[:5], actual_context, *existing_rep[6:])
                 if actual != expected:
                     raise RegistryConflict("representation_id_content_conflict")
 
