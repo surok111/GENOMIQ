@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 from uuid import UUID
+from datetime import timezone
 from psycopg.types.json import Jsonb
 from ref_core_schema.release_domain import (
  ReferenceRelease,ReleaseMember,ReleaseStatus,RunManifest,RunInput,RunOutput,RunStatus,
@@ -72,7 +73,15 @@ def get_run(conn,run_id:UUID)->dict|None:
  inputs=conn.execute("SELECT input_record_id,input_kind,input_ref_id,content_sha256,ordinal,metadata FROM ref_core.run_input WHERE run_id=%s ORDER BY ordinal",(run_id,)).fetchall()
  outputs=conn.execute("SELECT output_record_id,output_kind,output_ref_id,content_sha256,ordinal,metadata FROM ref_core.run_output WHERE run_id=%s ORDER BY ordinal",(run_id,)).fetchall()
  events=conn.execute("SELECT previous_status,new_status,reason_code,details,created_at FROM ref_core.run_status_event WHERE run_id=%s ORDER BY created_at,event_id",(run_id,)).fetchall()
- return {"manifest":dict(zip(("run_id","schema_version","operation","engine_name","engine_version","build_digest","reference_release_id","parameters","environment","requested_by","manifest_digest","status","error_code","status_reason","created_at","started_at","completed_at"),row)),"inputs":[dict(zip(("input_record_id","input_kind","input_id","content_sha256","ordinal","metadata"),x)) for x in inputs],"outputs":[dict(zip(("output_record_id","output_kind","output_id","content_sha256","ordinal","metadata"),x)) for x in outputs],"events":[dict(zip(("previous_status","new_status","reason_code","details","created_at"),x)) for x in events]}
+ manifest=dict(zip(("run_id","schema_version","operation","engine_name","engine_version","build_digest","reference_release_id","parameters","environment","requested_by","manifest_digest","status","error_code","status_reason","created_at","started_at","completed_at"),row))
+ canonical={"schema_version":manifest["schema_version"],"run_id":str(manifest["run_id"]),"operation":manifest["operation"],
+  "engine":{"name":manifest["engine_name"],"version":manifest["engine_version"],"build_digest":manifest["build_digest"]},
+  "reference_release_id":str(manifest["reference_release_id"]) if manifest["reference_release_id"] else None,
+  "parameters":manifest["parameters"],"environment":manifest["environment"],"requested_by":manifest["requested_by"],
+  "created_at":manifest["created_at"].astimezone(timezone.utc).isoformat()}
+ expected=hashlib.sha256(b"GENOMIQ:RUN-MANIFEST:v1\\0"+canonical_json_bytes(canonical)).hexdigest()
+ manifest["integrity_valid"]=(expected==manifest["manifest_digest"])
+ return {"manifest":manifest,"inputs":[dict(zip(("input_record_id","input_kind","input_id","content_sha256","ordinal","metadata"),x)) for x in inputs],"outputs":[dict(zip(("output_record_id","output_kind","output_id","content_sha256","ordinal","metadata"),x)) for x in outputs],"events":[dict(zip(("previous_status","new_status","reason_code","details","created_at"),x)) for x in events]}
 
 def compare_runs(conn,left_run_id:UUID,right_run_id:UUID)->dict:
  left=get_run(conn,left_run_id);right=get_run(conn,right_run_id)
@@ -82,7 +91,7 @@ def compare_runs(conn,left_run_id:UUID,right_run_id:UUID)->dict:
   return tuple((x[key],str(x[id_key]),x["content_sha256"]) for x in run[key])
  input_equal=signatures(left,"inputs","input_id")==signatures(right,"inputs","input_id")
  output_equal=signatures(left,"outputs","output_id")==signatures(right,"outputs","output_id")
- comparable=(a["schema_version"]==b["schema_version"])
+ comparable=(a["schema_version"]==b["schema_version"]) and a["integrity_valid"] and b["integrity_valid"]
  engine_equal=(a["engine_name"],a["engine_version"],a["build_digest"])==(b["engine_name"],b["engine_version"],b["build_digest"])
  parameters_equal=a["parameters"]==b["parameters"]
  release_equal=a["reference_release_id"]==b["reference_release_id"]
