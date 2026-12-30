@@ -38,7 +38,7 @@ def execute(conn, args):
             config = local_vep.Config(
                 executable=args.vep_executable,
                 cache_dir=args.cache_dir,
-                cache_release=args.cache_release,
+                cache_release=str(args.cache_release),
                 fasta_path=args.fasta,
                 timeout_seconds=args.timeout_seconds,
             )
@@ -64,7 +64,7 @@ def main(argv=None):
     local.add_argument("outcome", type=Path)
     local.add_argument("--vep-executable", default="vep")
     local.add_argument("--cache-dir", required=True, type=Path)
-    local.add_argument("--cache-release", required=True)
+    local.add_argument("--cache-release", required=True, type=int)
     local.add_argument("--timeout-seconds", type=int, default=180)
 
     replay = commands.add_parser("replay", help="reuse stored response with installed engine")
