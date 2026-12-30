@@ -99,7 +99,10 @@ class Local:
                     if process.returncode:
                         raise ExecutionError("local_nonzero", argv, out, err, process.returncode,
                                              started, stdout_size=stdout_size, stderr_size=stderr_size)
-                    return subprocess.CompletedProcess(argv, process.returncode, out, err), time.monotonic() - started
+                    completed = subprocess.CompletedProcess(argv, process.returncode, out, err)
+                    completed.stdout_size = stdout_size
+                    completed.stderr_size = stderr_size
+                    return completed, time.monotonic() - started
         except ExecutionError:
             raise
         except OSError as exc:
@@ -197,7 +200,7 @@ class Local:
             raise
         meta.update(argv=args, stdin_sha256=hashlib.sha256(line).hexdigest(), exit_code=result.returncode,
                     stderr=result.stderr.decode(errors="replace"), duration_seconds=elapsed,
-                    stdout_bytes=len(result.stdout), stderr_bytes=len(result.stderr))
+                    stdout_bytes=result.stdout_size, stderr_bytes=result.stderr_size)
         return Artifact(source_locator(edit, "local"), meta["cache"], meta["software"], datetime.now(timezone.utc),
                         result.stdout, "local", meta)
 
