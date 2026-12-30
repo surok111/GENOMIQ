@@ -32,26 +32,28 @@ The parser profile in `src/wes_wgs_ingest/execute.py` explicitly records `refere
 
 ## Scope of P5
 
+**Current branch evidence (2026-12-28):** PostgreSQL 16 PR workflow #89 (commit `1209d90252e5e1bf7535491289fc869305219a56`) and #90 (commit `2dec01bd522ce29f05fe905776a13ac8b3cd47b3`) both completed successfully. #88 failed on a stale migration-list assertion, which was corrected. These CI results verify the repository test suite, not a production deployment or real service-login mapping.
+
 ### P5-02 — Forward migration and integrity boundary
 
-Before writing a migration, obtain explicit database-owner approval for:
-
-- The additive v2 schema in [P5-01](P5-01-forward-schema.md).
-- Exact table/column names and composite lineage foreign keys.
-- Runtime and migration roles, grants, and restricted write boundary.
-- The compatibility decision for legacy callers.
-- Retention, sensitive payload access, and replay policy (D10).
+Owner authorization to implement the additive P5-01 design and use the following engineering defaults was given on 2026-12-28. These defaults govern implementation; they do not replace the organisation's formal data-governance, security or retention approval:
+- **D08:** keep the legacy ingestion API/CLI behavior unchanged; normalization is introduced through a separate versioned v2 entry point. Do not silently adapt or cut over legacy callers. P6-02 inventories callers and performs an announced, tested cutover. The known legacy persistence writer remains unsupported against schema 0002+ and is not repaired by restoring removed columns.
+- **D10:** retain exact canonical request bytes and the complete versioned outcome/trace for the lifetime of the owning analysis; no automatic expiry or payload logging. Read access is limited to the database owner and the future trusted normalization service. Deletion, if legally required, is a separately audited retention operation that removes the request/attempt evidence as one unit. After an authorized purge, exact replay is unavailable; a new request requires recoverable source bytes and a new request ID. This is a conservative technical default, not a claim of regulatory compliance or a substitute for the organisation's statutory retention schedule.
+- **Role model:** keep migration execution under the database deployment owner; use a dedicated non-login runtime group mapped to the actual service login during deployment. The runtime group receives no direct DML on evidence tables. P5-03 will expose only a narrow trusted write operation; until then no application writer is enabled. No guessed login, password, production role membership or grant is created.
+Migration 0007, the non-login runtime-group bootstrap and restricted-role bypass test are in the execution branch. PostgreSQL 16 PR workflows #89 and #90 completed successfully. Production login mapping and deployment remain environment-specific.
 
 Implementation must be additive. Do not edit or checksum-rewrite migrations 0001–0006. Do not restore removed source-row state columns. Do not weaken existing 0002/0003 triggers or route normalization through clinical evaluation/adoption tables.
 
-Acceptance evidence:
+Acceptance evidence (repository implementation verified; deployment binding remains environment-specific):
 
-- Clean install and upgrade from the current schema head.
+- Clean install and upgrade from the current schema head; repeatability.
 - Existing source, extraction, parser, validation, evaluation, and observation rows remain unchanged.
 - Foreign-key and check-constraint negative tests.
-- Restricted-role direct-write bypass tests against the actual runtime role.
+- Restricted-role direct-write bypass test against a disposable instance of the dedicated non-login runtime group; actual production login membership remains a deployment step.
 - Rollback and migration repeatability tests on disposable PostgreSQL.
 - No successful normalization row can exist without the required completed reference validation and exact source lineage.
+
+Migration 0007 is additive and revokes PUBLIC DML on the new v2 tables. `ops/postgres/wes_wgs_roles.sql` creates only a dedicated NOLOGIN runtime group; it grants schema USAGE and explicitly revokes direct table/sequence access. The disposable-role test verifies direct INSERT is denied. No production login membership is guessed or created. P5-02's repository-side schema and bypass-test work is implemented; production role mapping remains a deployment gate. P5-03 must add the trusted write operation before any application writes can be enabled.
 
 ### P5-03 — Persistent semantic resolution and replay
 
@@ -118,8 +120,8 @@ The ingestion redesign in commit `7b2d530` uses the current extraction/parser AP
 
 ## Required implementation order
 
-1. Database owner and ingestion owner approve P5-01 decisions, including D08 and D10.
-2. Implement and test P5-02 additive migration and write boundary.
+1. Owner authorization for the additive P5-01 schema and technical D08/D10 defaults has been received; apply and test the dedicated runtime-group boundary.
+2. Complete and verify P5-02 additive migration and restricted write boundary.
 3. Implement and test P5-03 atomic identity resolution and replay.
 4. Implement P6-01 coordinator over the existing extraction/parser/reference APIs.
 5. Inventory and resolve P6-02 legacy entry points.

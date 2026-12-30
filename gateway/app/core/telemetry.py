@@ -5,6 +5,7 @@ Development prints spans to the terminal. Staging and production export OTLP/HTT
 
 from __future__ import annotations
 
+import sys
 import time
 import uuid
 from typing import Any
@@ -42,7 +43,9 @@ def setup_telemetry(environment: str, otlp_endpoint: str) -> None:
         # Immediate console output so a local run shows the trace without a collector.
         tracer_provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
         metric_reader = PeriodicExportingMetricReader(
-            ConsoleMetricExporter(),
+            # pytest and other capture tools replace/close sys.stdout between tests.
+            # Keep the console exporter on the process' original stream instead.
+            ConsoleMetricExporter(out=sys.__stdout__ or sys.stderr),
             export_interval_millis=30_000,
         )
     else:
