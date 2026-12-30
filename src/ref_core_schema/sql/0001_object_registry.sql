@@ -527,3 +527,65 @@ CREATE TRIGGER object_relationship_immutable
 CREATE TRIGGER object_alias_immutable
     BEFORE UPDATE OR DELETE ON ref_core.object_alias
     FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+
+
+-- Deferred checks allow the parent and its typed payload to be inserted in
+-- one transaction, while rejecting incomplete/mismatched representations at
+-- commit time.
+CREATE FUNCTION ref_core.validate_representation_payload() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    payload_count integer;
+    breakend_count integer;
+    phase_component_count integer;
+    event text;
+BEGIN
+    SELECT count(*) INTO payload_count FROM (
+        SELECT representation_id FROM ref_core.sequence_edit_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.sv_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.cnv_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.repeat_expansion_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.haplotype_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.gene_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.genomic_region_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.transcript_representation WHERE representation_id = NEW.representation_id
+        UNION ALL SELECT representation_id FROM ref_core.protein_representation WHERE representation_id = NEW.representation_id
+    ) AS typed_payloads;
+    IF payload_count <> 1 THEN
+        RAISE EXCEPTION 'representation % must have exactly one typed payload (found %)',
+            NEW.representation_id, payload_count USING ERRCODE = '23514';
+    END IF;
+
+    SELECT event_type INTO event FROM ref_core.sv_representation
+     WHERE representation_id = NEW.representation_id;
+    IF FOUND THEN
+        SELECT count(*) INTO breakend_count FROM ref_core.sv_breakend
+         WHERE representation_id = NEW.representation_id;
+        IF breakend_count > 0 AND NOT (
+            (event IN ('DELETION','DUPLICATION','INVERSION','TRANSLOCATION') AND breakend_count = 2)
+            OR (event = 'INSERTION' AND breakend_count IN (1,2))
+            OR (event = 'BREAKEND' AND breakend_count = 1)
+            OR (event = 'OTHER' AND breakend_count >= 1)
+        ) THEN
+            RAISE EXCEPTION 'invalid breakend cardinality for SV event %', event
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM ref_core.haplotype_representation
+               WHERE representation_id = NEW.representation_id) THEN
+        SELECT count(*) INTO phase_component_count FROM ref_core.haplotype_component
+         WHERE representation_id = NEW.representation_id;
+        IF phase_component_count < 1 THEN
+            RAISE EXCEPTION 'haplotype representation requires at least one component'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER object_representation_payload_complete
+    AFTER INSERT ON ref_core.object_representation
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION ref_core.validate_representation_payload();
