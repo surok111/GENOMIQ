@@ -46,7 +46,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
         import psycopg
 
         with psycopg.connect(self.url) as conn:
-            self.assertEqual(upgrade(conn), ["0001_object_registry"])
+            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references"])
             self.assertEqual(upgrade(conn), [])
             self.assertEqual(status(conn)["head"], head_version())
             types = {
