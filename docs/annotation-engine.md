@@ -16,7 +16,27 @@ python -m annotation replay $runId --fasta ref.fa --fai ref.fa.fai --index-id fa
 
 Входной файл создаёт `NormalizationOutcome.to_json()`. В примере `fai` — ID индекса в реестре. Значения run_id и semantic_key возвращает первая команда аннотации. Только run передаёт координаты и ALT внешнему сервису. Не использовать для закрытых данных без разрешения. Исходная аллель и метаданные нормализации остаются в локальной БД. Требуется доверенная роль загрузки с правами чтения реестра, SELECT и INSERT в semantic_edit_v1, edit_context_v1 и таблицах annotation_*. Миграция не расширяет привилегии runtime. Для подключения через ограниченную роль потребуется согласовать доступ к записи.
 
-В Python доступны `annotation.engine.annotate(conn, outcome, reader, online=True)`, `query(conn, run_id)`, `history(conn, semantic_key)` и `saved_artifact(conn, run)`. По умолчанию сеть выключена. При передаче artifact вызывающая сторона отвечает за доверие к сохранённому ответу. Предпочтителен autocommit с явной транзакцией внутри annotate. Если транзакция уже открыта, commit остаётся за вызывающим кодом.
+В Python доступны `annotation.engine.annotate(conn, outcome, reader, online=True)`, `annotate(conn, outcome, reader, local_config=Config(...))`, `query(conn, run_id)`, `history(conn, semantic_key)` и `saved_artifact(conn, run)`. По умолчанию сеть выключена. При передаче artifact вызывающая сторона отвечает за доверие к сохранённому ответу. Предпочтителен autocommit с явной транзакцией внутри annotate. Если транзакция уже открыта, commit остаётся за вызывающим кодом.
+
+## Локальный VEP cache
+
+Локальный режим использует тот же нормализованный GN-edit/1, `vep.project()` и контракт хранения, что и REST. Он запускает Ensembl VEP как отдельный процесс с `--cache --offline`, `--format region` и JSONL-выводом. Вызов не отправляет координаты на Ensembl REST. Требуется установленный VEP и каталог кеша с точной структурой:
+
+```text
+<cache-dir>/
+  homo_sapiens/
+    <release>_GRCh38/
+```
+
+Версия ПО VEP должна иметь тот же major release, что и cache release. FASTA передаётся тот же, который проверяется по зарегистрированному reference release. Пример:
+
+```powershell
+python -m annotation run-local outcome.json --fasta ref.fa --fai ref.fa.fai --index-id fai --vep-executable "C:\\tools\\ensembl-vep\\vep" --cache-dir "D:\\vep-cache" --cache-release 116
+```
+
+CLI фиксирует в run manifest режим LOCAL_OFFLINE, software release, cache release, species, assembly, параметры запуска и digest последовательности референсного контига. Исходные stdout-байты VEP сохраняются как artifact без JSON-пересериализации. Смена cache release или software release создаёт отдельный provenance и отдельный run. Если кеш отсутствует, несовместим с ПО или VEP завершается с ошибкой/timeout, запуск не принимает частичный stdout как результат.
+
+На этом этапе проверяется наличие каталога cache release и совпадение его номера с major release VEP; полная криптографическая проверка содержимого всех файлов кеша пока не реализована. Поэтому установленный каталог кеша должен быть неизменяемым и управляться как версионированный dependency. Перед production rollout нужно добавить проверяемый cache package manifest/digest.
 
 ## Семантика хранения
 
