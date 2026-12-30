@@ -157,10 +157,17 @@ def _insert_payload(conn, rep: ObjectRepresentation) -> None:
              payload.phase_set_id),
         )
         for ordinal, component_id in enumerate(payload.component_object_ids, 1):
+            component = conn.execute(
+                "SELECT object_type FROM ref_core.genomic_object WHERE object_id = %s",
+                (component_id,),
+            ).fetchone()
+            if component is None:
+                raise RegistryConflict("haplotype_component_not_registered")
             conn.execute(
-                "INSERT INTO ref_core.haplotype_component(representation_id, ordinal, component_object_id) "
-                "VALUES (%s,%s,%s)",
-                (rep_id, ordinal, component_id),
+                "INSERT INTO ref_core.haplotype_component("
+                "representation_id, ordinal, component_object_id, component_object_type"
+                ") VALUES (%s,%s,%s,%s)",
+                (rep_id, ordinal, component_id, component[0]),
             )
     elif isinstance(payload, GeneRepresentation):
         conn.execute(
