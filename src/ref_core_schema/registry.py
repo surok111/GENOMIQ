@@ -251,7 +251,53 @@ def get_object(conn, object_id: UUID) -> dict | None:
                 "valid_from": item[5],
                 "supersedes_representation_id": item[6],
                 "created_at": item[7],
+                "payload": get_representation_payload(conn, item[0], item[1]),
             }
             for item in representations
         ],
     }
+
+
+def get_representation_payload(conn, representation_id: UUID, object_type: str) -> dict | None:
+    """Read the typed relational payload for one representation."""
+    tables = {
+        "SNV": "sequence_edit_representation",
+        "SMALL_INDEL": "sequence_edit_representation",
+        "MNV": "sequence_edit_representation",
+        "SV": "sv_representation",
+        "CNV": "cnv_representation",
+        "REPEAT_EXPANSION": "repeat_expansion_representation",
+        "HAPLOTYPE": "haplotype_representation",
+        "GENE": "gene_representation",
+        "GENOMIC_REGION": "genomic_region_representation",
+        "TRANSCRIPT": "transcript_representation",
+        "PROTEIN": "protein_representation",
+    }
+    table = tables.get(object_type)
+    if table is None:
+        raise DomainValidationError("unsupported_object_type")
+    row = conn.execute(
+        f"SELECT to_jsonb(payload_row) FROM ref_core.{table} AS payload_row "
+        "WHERE representation_id = %s",
+        (representation_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    payload = dict(row[0])
+    if object_type == "SV":
+        payload["breakends"] = [
+            dict(item[0]) for item in conn.execute(
+                "SELECT to_jsonb(b) FROM ref_core.sv_breakend AS b "
+                "WHERE representation_id = %s ORDER BY ordinal",
+                (representation_id,),
+            ).fetchall()
+        ]
+    elif object_type == "HAPLOTYPE":
+        payload["components"] = [
+            dict(item[0]) for item in conn.execute(
+                "SELECT to_jsonb(c) FROM ref_core.haplotype_component AS c "
+                "WHERE representation_id = %s ORDER BY ordinal",
+                (representation_id,),
+            ).fetchall()
+        ]
+    return payload
