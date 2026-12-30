@@ -46,7 +46,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
         import psycopg
 
         with psycopg.connect(self.url) as conn:
-            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items", "0004_ingestion_staging"])
+            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items", "0004_ingestion_staging", "0005_assertions_evidence"])
             self.assertEqual(upgrade(conn), [])
             self.assertEqual(status(conn)["head"], head_version())
             types = {
@@ -71,7 +71,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 "haplotype_representation", "haplotype_component", "gene_representation",
                 "genomic_region_representation", "transcript_representation",
                 "protein_representation", "canonical_identity", "external_cross_reference", "annotation_item",
-                "ingestion_run", "staged_artifact", "staged_source_record",
+                "ingestion_run", "staged_artifact", "staged_source_record", "source_context", "assertion", "evidence", "assertion_evidence", "assertion_relation",
             }.issubset(tables))
 
     def test_type_specific_foreign_key_rejects_mismatched_payload(self):
@@ -315,6 +315,70 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                             object_object_id, object_type, valid_from
                         ) VALUES (%s, %s, 'GENE', 'TRANSCRIPT_OF', %s, 'TRANSCRIPT', now())
                     """, (uuid.uuid4(), subject_id, object_id))
+
+
+    def test_assertion_evidence_and_provenance_are_append_only(self):
+        import psycopg
+        from datetime import datetime, timezone
+        from ref_core_schema.assertion_domain import (
+            Assertion, AssertionApplicability, AssertionKind, AssertionValueState,
+            Evidence, EvidenceAvailability, EvidenceLink, EvidenceRelation,
+            EvidenceType, SourceContext,
+        )
+        from ref_core_schema.assertion_store import (
+            get_assertion_provenance, link_evidence, persist_assertion,
+            persist_evidence, persist_source_context,
+        )
+
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        object_id, run_id, artifact_id, record_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            conn.execute("INSERT INTO ref_core.genomic_object(object_id,object_type) VALUES (%s,'SNV')", (object_id,))
+            conn.execute("""INSERT INTO ref_core.ingestion_run(
+                run_id,dataset_id,release_id,rights_assessment_id,rights_policy_version,
+                adapter_name,adapter_version,requested_by,purpose,status
+            ) VALUES (%s,%s,%s,%s,'rights-v1','adapter','1','test','research','CREATED')""",
+                (run_id,uuid.uuid4(),uuid.uuid4(),uuid.uuid4()))
+            conn.execute("""INSERT INTO ref_core.staged_artifact(
+                artifact_id,run_id,source_uri,media_type,byte_size,sha256,retrieved_at
+            ) VALUES (%s,%s,'https://source.test/a','application/json',2,%s,%s)""",
+                (artifact_id,run_id,"a"*64,now))
+            conn.execute("""INSERT INTO ref_core.staged_source_record(
+                record_id,run_id,artifact_id,source_namespace,source_identifier,ordinal,payload,payload_sha256
+            ) VALUES (%s,%s,%s,'provider','record-1',1,'{"value":"x"}',%s)""",
+                (record_id,run_id,artifact_id,"b"*64))
+            context = SourceContext(
+                ingestion_run_id=run_id,artifact_id=artifact_id,staged_record_id=record_id,
+                rights_assessment_id=uuid.uuid4(),rights_policy_version="rights-v1",
+                provider="provider",dataset_release="release-1",adapter_name="adapter",
+                adapter_version="1",artifact_sha256="a"*64,artifact_uri="https://source.test/a",
+                source_namespace="provider",source_identifier="record-1",
+                record_payload_sha256="b"*64,parser_version="parser-1",captured_at=now,
+            )
+            persist_source_context(conn,context)
+            assertion = Assertion(
+                "provider:research-claim@1",AssertionKind.SOURCE_ASSERTION,
+                AssertionApplicability.APPLICABLE,AssertionValueState.PRESENT,
+                {"value":"x"},"test",object_id=object_id,
+                source_context_id=context.context_id,created_at=now,
+            )
+            persist_assertion(conn,assertion)
+            evidence = Evidence(
+                EvidenceType.SOURCE_RECORD,EvidenceAvailability.STORED,
+                "application/json","test",content_sha256="c"*64,
+                payload={"value":"x"},source_context_id=context.context_id,captured_at=now,
+            )
+            persist_evidence(conn,evidence)
+            link_evidence(conn,EvidenceLink(assertion.assertion_id,evidence.evidence_id,EvidenceRelation.SUPPORTS))
+            result = get_assertion_provenance(conn,assertion.assertion_id)
+            self.assertEqual(result["assertion"]["kind"],"SOURCE_ASSERTION")
+            self.assertEqual(result["source_context"]["source_identifier"],"record-1")
+            self.assertEqual(result["evidence"][0]["relation"],"SUPPORTS")
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                with conn.transaction():
+                    conn.execute("UPDATE ref_core.assertion SET created_by='changed' WHERE assertion_id=%s",(assertion.assertion_id,))
+            self.assertEqual(len(__import__("ref_core_schema.assertion_store",fromlist=["list_assertions_for_object"]).list_assertions_for_object(conn,object_id)),1)
 
 
 if __name__ == "__main__":
