@@ -31,7 +31,7 @@ python -m annotation replay $runId --fasta ref.fa --fai ref.fa.fai --index-id fa
 Версия ПО VEP должна иметь тот же major release, что и cache release. FASTA передаётся тот же, который проверяется по зарегистрированному reference release. Пример:
 
 ```powershell
-python -m annotation run-local outcome.json --fasta ref.fa --fai ref.fa.fai --index-id fai --vep-executable "C:\\tools\\ensembl-vep\\vep" --cache-dir "D:\\vep-cache" --cache-release 116
+python -m annotation run-local outcome.json --fasta ref.fa --fai ref.fa.fai --index-id fai --vep-executable "/opt/ensembl-vep/vep" --cache-dir "/data/vep-cache" --cache-release 116
 ```
 
 CLI фиксирует в run manifest режим LOCAL_OFFLINE, software release, cache release, species, assembly, параметры запуска и digest последовательности референсного контига. Исходные stdout-байты VEP сохраняются как artifact без JSON-пересериализации. Смена cache release или software release создаёт отдельный provenance и отдельный run. Если кеш отсутствует, несовместим с ПО или VEP завершается с ошибкой/timeout, запуск не принимает частичный stdout как результат.
