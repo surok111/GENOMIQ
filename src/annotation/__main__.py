@@ -28,20 +28,21 @@ def execute(conn, args):
         outcome = NormalizationOutcome.from_json(json.dumps(previous["manifest"]["normalized"]))
     else:
         outcome = NormalizationOutcome.from_json(args.outcome.read_text(encoding="utf-8"))
+    config = None
+    if args.command == "run-local":
+        config = local_vep.Config(
+            executable=args.vep_executable,
+            cache_dir=args.cache_dir,
+            cache_release=str(args.cache_release),
+            fasta_path=args.fasta,
+            timeout_seconds=args.timeout_seconds,
+        )
     if outcome.result_edit is None:
-        return annotate(conn, outcome, None)
+        return annotate(conn, outcome, None, online=args.command == "run",
+                        artifact=artifact, local_config=config)
 
     with open_registered_reference(conn, outcome.reference.release_id, fasta_path=args.fasta,
                                    index_path=args.fai, index_id=args.index_id) as reader:
-        config = None
-        if args.command == "run-local":
-            config = local_vep.Config(
-                executable=args.vep_executable,
-                cache_dir=args.cache_dir,
-                cache_release=str(args.cache_release),
-                fasta_path=args.fasta,
-                timeout_seconds=args.timeout_seconds,
-            )
         return annotate(conn, outcome, reader, online=args.command == "run",
                         artifact=artifact, local_config=config)
 
