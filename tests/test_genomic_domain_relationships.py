@@ -56,14 +56,14 @@ def structural_variant():
 
 
 class RelationshipGraphTest(unittest.TestCase):
-    def relation(self, subject, target, predicate=RelationshipType.MEMBER_OF):
+    def relation(self, subject, target, predicate=RelationshipType.COMPONENT_OF):
         return ObjectRelationship(
             uuid4(), subject.id, predicate, target.id,
             subject.object_type, target.object_type, NOW,
         )
 
     def test_endpoints_must_exist(self):
-        left, right = gene(), haplotype()
+        left, right = structural_variant(), structural_variant()
         rel = self.relation(left, right)
         with self.assertRaisesRegex(DomainValidationError, "relationship_endpoint_not_found"):
             validate_relationship_graph([left], [rel])
@@ -71,8 +71,8 @@ class RelationshipGraphTest(unittest.TestCase):
     def test_endpoint_types_must_match_declared_types(self):
         left, right = gene(), gene()
         rel = ObjectRelationship(
-            uuid4(), left.id, RelationshipType.MEMBER_OF, right.id,
-            ObjectType.GENE, ObjectType.HAPLOTYPE, NOW,
+            uuid4(), left.id, RelationshipType.COMPONENT_OF, right.id,
+            ObjectType.SV, ObjectType.SV, NOW,
         )
         with self.assertRaisesRegex(DomainValidationError, "relationship_endpoint_type_mismatch"):
             validate_relationship_graph([left, right], [rel])
@@ -85,7 +85,7 @@ class RelationshipGraphTest(unittest.TestCase):
             validate_relationship_graph([a, b], [first, second])
 
     def test_duplicate_edges_are_rejected(self):
-        left, right = gene(), haplotype()
+        left, right = structural_variant(), structural_variant()
         one = self.relation(left, right)
         two = ObjectRelationship(
             uuid4(), one.subject_object_id, one.predicate, one.object_object_id,
