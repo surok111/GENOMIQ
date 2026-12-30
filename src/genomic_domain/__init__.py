@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
+import math
 from typing import TypeAlias
 from uuid import UUID
 
@@ -223,8 +224,18 @@ class SVRepresentation:
             raise DomainValidationError("invalid_sv_event_type")
         if not self.breakends and self.interval is None:
             raise DomainValidationError("sv_requires_breakend_or_interval")
-        if len(self.breakends) > 2 and self.event_type != SVEventType.OTHER:
-            raise DomainValidationError("sv_breakend_cardinality_exceeds_contract")
+        if self.breakends:
+            expected_counts = {
+                SVEventType.DELETION: {2},
+                SVEventType.DUPLICATION: {2},
+                SVEventType.INSERTION: {1, 2},
+                SVEventType.INVERSION: {2},
+                SVEventType.TRANSLOCATION: {2},
+                SVEventType.BREAKEND: {1},
+                SVEventType.OTHER: set(range(1, 9)),
+            }
+            if len(self.breakends) not in expected_counts[self.event_type]:
+                raise DomainValidationError("sv_breakend_cardinality_invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,7 +246,9 @@ class CNVRepresentation:
 
     def __post_init__(self) -> None:
         if self.copy_number is not None and (
-            isinstance(self.copy_number, bool) or not isinstance(self.copy_number, (int, float))
+            isinstance(self.copy_number, bool)
+            or not isinstance(self.copy_number, (int, float))
+            or not math.isfinite(self.copy_number)
             or self.copy_number < 0
         ):
             raise DomainValidationError("copy_number_must_be_nonnegative_number")
@@ -366,6 +379,24 @@ class ObjectRepresentation:
         }
         if expected in coordinate_types and self.reference_context is None:
             raise DomainValidationError("reference_context_required")
+        if expected in coordinate_types and self.reference_context is not None:
+            payload_sequences: set[str] = set()
+            payload_versions: set[str] = set()
+            if isinstance(self.payload, (SNVRepresentation, SmallIndelRepresentation, MNVRepresentation)):
+                payload_sequences.add(self.payload.edit.sequence_accession)
+                if self.payload.edit.sequence_version is not None:
+                    payload_versions.add(self.payload.edit.sequence_version)
+            elif isinstance(self.payload, (CNVRepresentation, RepeatExpansionRepresentation, GenomicRegionRepresentation)):
+                interval = self.payload.interval if isinstance(self.payload, (CNVRepresentation, GenomicRegionRepresentation)) else self.payload.locus
+                payload_sequences.add(interval.sequence_accession)
+            elif isinstance(self.payload, SVRepresentation):
+                payload_sequences.update(item.sequence_accession for item in self.payload.breakends)
+                if self.payload.interval is not None:
+                    payload_sequences.add(self.payload.interval.sequence_accession)
+            if self.reference_context.sequence_accession is not None and payload_sequences and payload_sequences != {self.reference_context.sequence_accession}:
+                raise DomainValidationError("reference_context_sequence_mismatch")
+            if self.reference_context.sequence_version is not None and payload_versions and payload_versions != {self.reference_context.sequence_version}:
+                raise DomainValidationError("reference_context_version_mismatch")
         if expected not in coordinate_types and self.reference_context is not None:
             # Non-coordinate payloads may still carry sequence context only when
             # a future schema explicitly defines that relationship.
@@ -423,9 +454,10 @@ _RELATIONSHIP_PAIRS: dict[RelationshipType, frozenset[tuple[ObjectType, ObjectTy
         (ObjectType.MNV, ObjectType.SV), (ObjectType.SV, ObjectType.SV),
         (ObjectType.CNV, ObjectType.SV),
     }),
-    RelationshipType.MEMBER_OF: frozenset({
-        (ObjectType.GENE, ObjectType.HAPLOTYPE), (ObjectType.TRANSCRIPT, ObjectType.GENE),
-    }),
+    # Reserved until the domain introduces a typed collection/group object.
+    # Transcript -> gene is represented only by TRANSCRIPT_OF; haplotype
+    # components use PART_OF. Do not overload MEMBER_OF for either relation.
+    RelationshipType.MEMBER_OF: frozenset(),
     RelationshipType.OVERLAPS: frozenset((kind, kind) for kind in (
         ObjectType.SV, ObjectType.CNV, ObjectType.REPEAT_EXPANSION, ObjectType.GENOMIC_REGION
     )),
