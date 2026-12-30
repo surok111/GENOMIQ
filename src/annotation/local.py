@@ -44,6 +44,12 @@ class Local:
             stream.seek(0)
             return stream.read(limit + 1)
 
+        def stop(process):
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+
         try:
             with tempfile.TemporaryDirectory(prefix="genomiq-vep-") as work:
                 with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -61,7 +67,7 @@ class Local:
                         remaining = self.timeout - (time.monotonic() - started)
                         if remaining <= 0:
                             failure = "local_timeout"
-                            process.kill()
+                            stop(process)
                             break
                         try:
                             process.communicate(input=data if first else None,
@@ -73,7 +79,7 @@ class Local:
                             stderr_size = stderr.tell()
                             if stdout_size > self.max_output_bytes or stderr_size > self.max_stderr_bytes:
                                 failure = "local_output_limit"
-                                process.kill()
+                                stop(process)
                                 break
 
                     if failure:
