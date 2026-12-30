@@ -1,9 +1,9 @@
 """Focused integrity checks for persisted annotation results."""
 from datetime import datetime, timezone
+import hashlib
 import unittest
 
 from annotation.engine import _digest, query, saved_artifact
-from annotation import vep
 
 
 class _Rows:
@@ -18,19 +18,17 @@ class _Rows:
 
 
 class _Connection:
-    def __init__(self, run_row, claims=(), artifact_row=None):
+    def __init__(self, run_row=None, claims=(), artifact_row=None):
         self.run_row = run_row
         self.claims = claims
         self.artifact_row = artifact_row
-        self.calls = 0
 
     def execute(self, statement, params):
-        self.calls += 1
-        if self.calls == 1:
-            return _Rows([self.run_row])
+        if "annotation_artifact" in statement:
+            return _Rows([self.artifact_row] if self.artifact_row else [])
         if "annotation_assertion" in statement:
             return _Rows(self.claims)
-        return _Rows([self.artifact_row] if self.artifact_row else [])
+        return _Rows([self.run_row] if self.run_row else [])
 
 
 class AnnotationIntegrityTest(unittest.TestCase):
@@ -63,14 +61,13 @@ class AnnotationIntegrityTest(unittest.TestCase):
         source = dict(provider="Ensembl", dataset="human/vep/region",
                       url="https://rest.ensembl.org/vep/human/region/1:2-2:1/G",
                       release="fixture.1", software="fixture", cache="UNKNOWN",
-                      sha256=__import__("hashlib").sha256(raw).hexdigest())
-        from annotation.engine import _digest
+                      sha256=hashlib.sha256(raw).hexdigest())
         run = {"manifest": {"source": source}, "artifact_id": _digest(source)}
         retrieved = datetime.now(timezone.utc)
         row = (retrieved, raw, "Ensembl", "human/vep/region", "fixture.1",
                source["url"], source["sha256"], {"commercial_use": "UNKNOWN"})
         with self.assertRaisesRegex(ValueError, "does not match"):
-            saved_artifact(_Connection(None, artifact_row=row), run)
+            saved_artifact(_Connection(artifact_row=row), run)
 
 
 if __name__ == "__main__":
