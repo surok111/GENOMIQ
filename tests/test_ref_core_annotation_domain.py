@@ -2,7 +2,6 @@
 
 import sys
 import unittest
-from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,7 +25,7 @@ class AnnotationDomainTest(unittest.TestCase):
         return AnnotationItem(**values)
 
     def test_zero_is_a_numeric_value_not_missing(self):
-        item = self.item(state=ValueState.ZERO, value={"number": Decimal("0"), "unit": "fraction"})
+        item = self.item(state=ValueState.ZERO, value={"number": 0, "unit": "fraction"})
         self.assertEqual(item.state, ValueState.ZERO)
 
     def test_zero_rejects_nonzero_or_boolean(self):
