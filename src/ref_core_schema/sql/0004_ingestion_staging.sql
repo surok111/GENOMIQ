@@ -14,7 +14,8 @@ CREATE TABLE ref_core.staged_artifact (
  artifact_id uuid PRIMARY KEY,run_id uuid NOT NULL REFERENCES ref_core.ingestion_run(run_id) ON DELETE RESTRICT,
  source_uri text NOT NULL CHECK(btrim(source_uri)<>''),media_type text NOT NULL CHECK(btrim(media_type)<>''),
  byte_size bigint NOT NULL CHECK(byte_size>=0),sha256 text NOT NULL CHECK(sha256 ~ '^[0-9a-f]{64}$'),
- retrieved_at timestamptz NOT NULL,created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+ retrieved_at timestamptz NOT NULL,created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ UNIQUE(artifact_id,run_id)
 );
 CREATE INDEX staged_artifact_run ON ref_core.staged_artifact(run_id,created_at);
 CREATE TABLE ref_core.staged_source_record (
