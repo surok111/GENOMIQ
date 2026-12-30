@@ -49,20 +49,33 @@ def persist_canonical_identity(conn, representation: ObjectRepresentation,
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (f"{identity.profile}:{identity.object_type}:{identity.key}",),
         )
-        rows = conn.execute(
-            "SELECT representation_id, object_id, canonical_bytes "
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"representation:{identity.profile}:{representation.id}",),
+        )
+        existing_representation = conn.execute(
+            "SELECT identity_id, object_id, object_type, canonical_key, canonical_bytes "
             "FROM ref_core.canonical_identity "
+            "WHERE representation_id = %s AND profile_id = %s FOR UPDATE",
+            (representation.id, identity.profile),
+        ).fetchone()
+        if existing_representation is not None:
+            if (
+                existing_representation[1] != representation.object_id
+                or existing_representation[2] != identity.object_type
+                or existing_representation[3] != identity.key
+                or bytes(existing_representation[4]) != identity.canonical_bytes
+            ):
+                raise IdentityPersistenceConflict("representation_identity_content_conflict")
+            return existing_representation[0]
+        rows = conn.execute(
+            "SELECT canonical_bytes FROM ref_core.canonical_identity "
             "WHERE profile_id = %s AND object_type = %s AND canonical_key = %s "
             "FOR UPDATE",
             (identity.profile, identity.object_type, identity.key),
         ).fetchall()
-        if any(bytes(row[2]) != identity.canonical_bytes for row in rows):
+        if any(bytes(row[0]) != identity.canonical_bytes for row in rows):
             raise CanonicalDigestCollision("canonical_digest_collision_full_bytes_differ")
-        for row in rows:
-            if row[0] == representation.id:
-                if row[1] != representation.object_id:
-                    raise IdentityPersistenceConflict("representation_identity_owner_conflict")
-                return identity_id
         conn.execute(
             "INSERT INTO ref_core.canonical_identity("
             "identity_id, representation_id, object_id, object_type, profile_id, "
