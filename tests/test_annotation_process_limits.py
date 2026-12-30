@@ -56,6 +56,29 @@ class LocalProcessLimitTest(unittest.TestCase):
             with self.assertRaisesRegex(vep.Mismatch, "provider_response_too_large"):
                 vep._request("https://rest.ensembl.org/fixture")
 
+    def test_remote_streaming_body_limit_without_content_length(self):
+        class Raw:
+            def stream(self, chunk_size, decode_content=True):
+                yield b"01234567890"
+
+            def close(self):
+                pass
+
+        def reply(body):
+            response = requests.Response()
+            response.status_code = 200
+            response._content = body
+            response._content_consumed = True
+            return response
+
+        oversized = requests.Response()
+        oversized.status_code = 200
+        oversized.raw = Raw()
+        responses = [reply(b'{"releases":[116]}'), reply(b'{"release":116}'), oversized]
+        with patch.object(vep, "MAX_RESPONSE_BYTES", 10), patch("requests.Session.get", side_effect=responses):
+            with self.assertRaisesRegex(vep.Mismatch, "provider_response_too_large"):
+                vep._request("https://rest.ensembl.org/fixture")
+
     def test_timeout_kills_child(self):
         slow = Local(sys.executable, self.local.cache, self.local.fasta, timeout=0.1,
                      max_output_bytes=1024, max_stderr_bytes=512)
