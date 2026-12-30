@@ -88,8 +88,6 @@ def status(conn, request_id):
                 object_type=payload["object_type"])
 
 
-@contextmanager
-
 def recoverable(conn):
     """Return requests with no terminal attempt event; safe to recheck under the session lock."""
     rows = conn.execute("""
@@ -108,6 +106,7 @@ def recoverable(conn):
     return [row[0] for row in rows]
 
 
+@contextmanager
 def _exclusive(conn, request_id):
     if not conn.autocommit or conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
         raise ValueError("requires_idle_autocommit_connection")
