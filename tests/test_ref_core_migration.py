@@ -174,6 +174,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
             stored = get_object(conn, object_id)
             self.assertEqual(stored["object_type"], "SNV")
             self.assertEqual(len(stored["representations"]), 1)
+            self.assertEqual(stored["representations"][0]["payload"]["deleted_sequence"], "A")
             conflicting = ObjectRepresentation(
                 id=representation_id, object_id=object_id, representation_type="sequence_edit",
                 schema_version="1", payload=SNVRepresentation(SequenceEdit("NC_000001.11", 10, "A", "T", "11")),
