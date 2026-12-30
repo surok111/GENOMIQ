@@ -1,5 +1,6 @@
-"""Query immutable runs or annotate an explicit GN-edit outcome."""
+"""Query immutable runs or submit a verified GN-edit outcome."""
 import argparse
+import base64
 import json
 from pathlib import Path
 import sys
@@ -8,60 +9,97 @@ import psycopg
 
 from dbconfig import validate_database_configuration, wes_wgs_database_url
 from wes_wgs_ingest.edit import NormalizationOutcome
-from wes_wgs_ingest.reference_resources import open_registered_reference
-from .engine import annotate, history, query, saved_artifact
+from . import domain, engine, service
 
 
 def execute(conn, args):
-    if args.command == "get":
-        return query(conn, args.run_id)
-    if args.command == "history":
-        return {"runs": history(conn, args.semantic_key)}
-    artifact = None
-    if args.command == "replay":
-        previous = query(conn, args.run_id)
-        artifact = saved_artifact(conn, previous)
-        outcome = NormalizationOutcome.from_json(json.dumps(previous["manifest"]["normalized"]))
+    cmd = args.command
+    if cmd == "history":
+        return {"runs": engine.history(conn, args.semantic_key)}
+    if cmd == "compare":
+        return service.compare(conn, args.left, args.right)
+    if cmd == "status":
+        return service.status(conn, args.request_id)
+    if cmd in ("get", "replay", "raw", "coverage", "reprocess"):
+        run = engine.query(conn, args.run_id)
+        if cmd in ("get", "replay"):
+            return run
+        if cmd == "coverage":
+            return {"coverage": run["output"].get("coverage"), "status": run["status"],
+                    "reason": run["output"].get("reason")}
+        if cmd == "raw":
+            artifact = engine.saved_artifact(conn, run)
+            return dict(rights=run["rights"], payload_base64=base64.b64encode(artifact.raw).decode())
+        outcome = NormalizationOutcome.from_json(json.dumps(run["manifest"]["normalized"]))
+        request_id = service.submit(conn, outcome=outcome, provider=run["manifest"].get("mode", "remote"),
+                                    reprocess_of=args.run_id, key=args.key)
+    elif cmd == "retry":
+        request_id = args.request_id
     else:
         outcome = NormalizationOutcome.from_json(args.outcome.read_text(encoding="utf-8"))
-    if outcome.result_edit is None:
-        return annotate(conn, outcome, None)
-    with open_registered_reference(conn, outcome.reference.release_id, fasta_path=args.fasta,
-                                   index_path=args.fai, index_id=args.index_id) as reader:
-        return annotate(conn, outcome, reader, online=args.command == "run", artifact=artifact)
+        provider = args.provider or ("remote" if args.send_to_ensembl else "local")
+        request_id = service.submit(conn, outcome=outcome, provider=provider,
+                                    send=args.send_to_ensembl, key=args.key)
+    paths = tuple(a or b for a, b in zip((args.fasta, args.fai, args.index_id), service.configured_paths()))
+    result = service.execute(conn, request_id, paths=paths, retry=cmd == "retry")
+    if result["run_id"]:
+        return dict(engine.query(conn, result["run_id"]), request_id=request_id)
+    return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("get").add_argument("run_id")
+    for name in ("get", "coverage", "raw"):
+        commands.add_parser(name).add_argument("run_id")
     commands.add_parser("history").add_argument("semantic_key")
+    commands.add_parser("status").add_argument("request_id")
+    compare = commands.add_parser("compare")
+    compare.add_argument("left")
+    compare.add_argument("right")
+    for name in ("capabilities", "check"):
+        info = commands.add_parser(name)
+        info.add_argument("provider", choices=("local", "remote"))
+        info.add_argument("--fasta", type=Path)
     run = commands.add_parser("run")
     run.add_argument("outcome", type=Path)
-    run.add_argument("--send-to-ensembl", action="store_true", required=True,
-                     help="share the normalized coordinates and alternate with Ensembl")
-    replay = commands.add_parser("replay", help="reuse stored response with installed engine")
+    run.add_argument("--provider", choices=("local", "remote"))
+    run.add_argument("--send-to-ensembl", action="store_true")
+    replay = commands.add_parser("replay", help="read the stored result without recomputing")
     replay.add_argument("run_id")
-    for command in (run, replay):
-        command.add_argument("--fasta", required=True, type=Path)
-        command.add_argument("--fai", required=True, type=Path)
-        command.add_argument("--index-id", required=True)
+    reprocess = commands.add_parser("reprocess", help="process saved bytes offline")
+    reprocess.add_argument("run_id")
+    retry = commands.add_parser("retry")
+    retry.add_argument("request_id")
+    for command in (run, reprocess):
+        command.add_argument("--key")
+    for command in (run, replay, reprocess, retry):
+        command.add_argument("--fasta", type=Path)
+        command.add_argument("--fai", type=Path)
+        command.add_argument("--index-id")
 
     args = parser.parse_args(argv)
-    validate_database_configuration()
-    url = wes_wgs_database_url()
-    if not url:
-        parser.error("WES_WGS_DATABASE_URL is required")
-    with psycopg.connect(url, autocommit=True) as conn:
-        try:
-            result = execute(conn, args)
-        except KeyError:
-            print(json.dumps({"error": "NOT_FOUND"}), file=sys.stderr)
-            return 1
-    print(json.dumps(result, indent=2))
-    if args.command in ("run", "replay") and result["status"] != "COMPLETED":
+    try:
+        if args.command == "capabilities":
+            result = domain.capabilities(args.provider)
+        elif args.command == "check":
+            result = service.readiness(args.provider, args.fasta or service.configured_paths()[0])
+        else:
+            validate_database_configuration()
+            url = wes_wgs_database_url()
+            if not url:
+                raise ValueError("WES_WGS_DATABASE_URL_required")
+            with psycopg.connect(url, autocommit=True) as conn:
+                result = execute(conn, args)
+    except (KeyError, ValueError, OSError, psycopg.Error, RuntimeError) as exc:
+        error = "NOT_FOUND" if isinstance(exc, KeyError) else type(exc).__name__
+        print(json.dumps({"error": error, "reason": str(exc) if isinstance(exc, ValueError) else None}),
+              file=sys.stderr)
         return 1
-    return 0
+    print(json.dumps(result, indent=2))
+    if args.command in ("run", "retry", "replay", "reprocess") and result["status"] != "COMPLETED":
+        return 1
+    return int(result.get("readiness") == "BLOCKED")
 
 
 if __name__ == "__main__":

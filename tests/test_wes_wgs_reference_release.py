@@ -67,7 +67,8 @@ class ReferenceReleasePersistenceTest(unittest.TestCase):
         import psycopg
 
         self.assertEqual(self.applied, ["0006_reference_release_manifest", "0007_gn_edit_v2_persistence",
-                                       "0008_p5_03_trusted_writer", "0009_annotation"])
+                                       "0008_p5_03_trusted_writer", "0009_annotation",
+                                       "0010_annotation_requests"])
         with psycopg.connect(self.url) as conn:
             self.assertEqual(upgrade(conn), [])
             self.assertIsNotNone(conn.execute(

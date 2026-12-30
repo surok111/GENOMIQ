@@ -104,6 +104,8 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     review_router, knowledge_base_router = _review_router()
+    from app.api.annotations import router as annotation_router
+    app.include_router(annotation_router)
     app.include_router(review_router)
     app.include_router(knowledge_base_router)
     FastAPIInstrumentor.instrument_app(app)
