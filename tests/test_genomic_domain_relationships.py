@@ -7,23 +7,52 @@ from genomic_domain import (
     DomainValidationError,
     GeneRepresentation,
     GenomicObject,
+    HaplotypeRepresentation,
     ObjectRelationship,
+    ObjectRepresentation,
     ObjectType,
     RelationshipType,
+    ReferenceContext,
+    SVBreakend,
+    BreakendOrientation,
+    SVEventType,
+    SVRepresentation,
 )
 from genomic_domain.relationships import validate_relationship_graph
-
 
 NOW = datetime(2026, 12, 31, tzinfo=timezone.utc)
 
 
 def gene():
     oid = uuid4()
-    rep = __import__("genomic_domain").ObjectRepresentation(
-        uuid4(), oid, "gene", "1", GeneRepresentation("HGNC:1"), created_at=NOW,
-        valid_from=NOW,
+    rep = ObjectRepresentation(
+        uuid4(), oid, "gene", "1", GeneRepresentation("HGNC:1"),
+        valid_from=NOW, created_at=NOW,
     )
     return GenomicObject(oid, ObjectType.GENE, (rep,), created_at=NOW)
+
+
+def haplotype():
+    oid = uuid4()
+    rep = ObjectRepresentation(
+        uuid4(), oid, "haplotype", "1",
+        HaplotypeRepresentation((uuid4(),), "PHASED"),
+        valid_from=NOW, created_at=NOW,
+    )
+    return GenomicObject(oid, ObjectType.HAPLOTYPE, (rep,), created_at=NOW)
+
+
+def structural_variant():
+    oid = uuid4()
+    ref = ReferenceContext(sequence_accession="NC_000001.11")
+    payload = SVRepresentation(
+        SVEventType.OTHER,
+        (SVBreakend("NC_000001.11", 1, BreakendOrientation.UNKNOWN),),
+    )
+    rep = ObjectRepresentation(
+        uuid4(), oid, "sv", "1", payload, ref, NOW, None, NOW,
+    )
+    return GenomicObject(oid, ObjectType.SV, (rep,), created_at=NOW)
 
 
 class RelationshipGraphTest(unittest.TestCase):
@@ -34,7 +63,7 @@ class RelationshipGraphTest(unittest.TestCase):
         )
 
     def test_endpoints_must_exist(self):
-        left, right = gene(), gene()
+        left, right = gene(), haplotype()
         rel = self.relation(left, right)
         with self.assertRaisesRegex(DomainValidationError, "relationship_endpoint_not_found"):
             validate_relationship_graph([left], [rel])
@@ -49,23 +78,6 @@ class RelationshipGraphTest(unittest.TestCase):
             validate_relationship_graph([left, right], [rel])
 
     def test_acyclic_predicates_reject_cycles(self):
-        from genomic_domain import (
-            BreakendOrientation, ReferenceContext, SVBreakend, SVEventType,
-            SVRepresentation, ObjectRepresentation,
-        )
-        ref = ReferenceContext(sequence_accession="NC_000001.11")
-
-        def structural_variant():
-            oid = uuid4()
-            payload = SVRepresentation(
-                SVEventType.OTHER,
-                (SVBreakend("NC_000001.11", 1, BreakendOrientation.UNKNOWN),),
-            )
-            rep = ObjectRepresentation(
-                uuid4(), oid, "sv", "1", payload, ref, NOW, None, NOW,
-            )
-            return GenomicObject(oid, ObjectType.SV, (rep,), created_at=NOW)
-
         a, b = structural_variant(), structural_variant()
         first = self.relation(a, b, RelationshipType.COMPONENT_OF)
         second = self.relation(b, a, RelationshipType.COMPONENT_OF)
@@ -73,7 +85,7 @@ class RelationshipGraphTest(unittest.TestCase):
             validate_relationship_graph([a, b], [first, second])
 
     def test_duplicate_edges_are_rejected(self):
-        left, right = gene(), gene()
+        left, right = gene(), haplotype()
         one = self.relation(left, right)
         two = ObjectRelationship(
             uuid4(), one.subject_object_id, one.predicate, one.object_object_id,
