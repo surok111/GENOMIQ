@@ -175,4 +175,4 @@ CREATE TRIGGER run_input_immutable BEFORE UPDATE OR DELETE ON ref_core.run_input
 CREATE TRIGGER run_output_immutable BEFORE UPDATE OR DELETE ON ref_core.run_output FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
 
 ALTER TABLE ref_core.assertion ADD CONSTRAINT assertion_run_manifest_fk
- FOREIGN KEY(run_manifest_id) REFERENCES ref_core.run_manifest(run_id) ON DELETE RESTRICT;
+ FOREIGN KEY(run_manifest_id) REFERENCES ref_core.run_manifest(run_id) ON DELETE RESTRICT NOT VALID;
