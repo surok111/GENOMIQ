@@ -174,16 +174,17 @@ def cmd_report(args):
             rep["knowledge_base"] = base
 
         total_green = rep["stats"]["matched"] + rep["stats"]["matched_annotation_only"]
-        print(f"  Генов: {rep['genes_total']} | ✅ Найдено (зеленых): {total_green} | ⚠️ Не сопоставлено: {rep['stats']['no_genotype_match']} | ❌ Нет в базе: {rep['stats']['not_in_knowledge_base']}")
+        print(f"  Генов: {rep['genes_total']} | Найдено (зеленых): {total_green} | "
+              f"Не сопоставлено: {rep['stats']['no_genotype_match']} | Нет в базе: {rep['stats']['not_in_knowledge_base']}")
 
         out_json = REPORTS_DIR / f"{src_path.stem}_report.json"
         with open(out_json, "w", encoding="utf-8") as f:
             json.dump(rep, f, ensure_ascii=False, indent=2)
-        print(f"💾 JSON: {out_json}")
+        print(f"JSON: {out_json}")
 
         out_html = REPORTS_DIR / f"{src_path.stem}_report.html"
         html_report.generate_html_report(rep, str(out_html))
-        print(f"💾 HTML: {out_html}")
+        print(f"HTML: {out_html}")
 
     finally:
         os.chdir(old_cwd)
