@@ -205,6 +205,6 @@ class ExecutionError(RuntimeError):
             argv=argv, stdout=out[:4096].decode(errors="replace"),
             stderr=err[:4096].decode(errors="replace"), stdout_bytes=stdout_size if stdout_size is not None else len(out),
             stderr_bytes=stderr_size if stderr_size is not None else len(err),
-            stdout_sha256=hashlib.sha256(out).hexdigest(), stderr_sha256=hashlib.sha256(err).hexdigest(),
+            stdout_excerpt_sha256=hashlib.sha256(out).hexdigest(), stderr_excerpt_sha256=hashlib.sha256(err).hexdigest(),
             exit_code=code, duration_seconds=time.monotonic()-started,
         )
