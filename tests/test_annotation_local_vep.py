@@ -18,9 +18,9 @@ class LocalVepTest(unittest.TestCase):
         self.cache = root / "cache"
         (self.cache / "homo_sapiens" / "116_GRCh38").mkdir(parents=True)
         self.fasta = root / "reference.fa"
-        self.fasta.write_text(">1\\nACGT\\n", encoding="ascii")
+        self.fasta.write_text(">1\nACGT\n", encoding="ascii")
         self.executable = root / "vep"
-        self.executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="ascii")
+        self.executable.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
         self.executable.chmod(0o755)
         self.config = local_vep.Config(
             executable=str(self.executable),
@@ -49,8 +49,8 @@ class LocalVepTest(unittest.TestCase):
         def run(args, **kwargs):
             calls.append((args, kwargs))
             if args[-1] == "--help":
-                return self._completed(args, stdout=b"ensembl-vep 116.0\\n")
-            return self._completed(args, stdout=(json.dumps(self.row) + "\\n").encode())
+                return self._completed(args, stdout=b"ensembl-vep 116.0\n")
+            return self._completed(args, stdout=(json.dumps(self.row) + "\n").encode())
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
             artifact = local_vep.fetch(self.edit, self.config)
@@ -74,7 +74,7 @@ class LocalVepTest(unittest.TestCase):
 
     def test_release_mismatch_fails_before_annotation(self):
         def run(args, **kwargs):
-            return self._completed(args, stdout=b"ensembl-vep 115.0\\n")
+            return self._completed(args, stdout=b"ensembl-vep 115.0\n")
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
             with self.assertRaisesRegex(local_vep.LocalVepError, "release_mismatch"):
@@ -104,8 +104,8 @@ class LocalVepTest(unittest.TestCase):
                 local_vep.fetch(self.edit, self.config)
 
     def test_invalid_or_multiple_json_records_are_rejected(self):
-        for payload, reason in ((b"not-json\\n", "json_invalid"),
-                                (b"{}\\n{}\\n", "cardinality_invalid")):
+        for payload, reason in ((b"not-json\n", "json_invalid"),
+                                (b"{}\n{}\n", "cardinality_invalid")):
             with self.subTest(payload=payload):
                 with self.assertRaisesRegex(local_vep.LocalVepError, reason):
                     local_vep._parse_json_lines(payload, 1024)
