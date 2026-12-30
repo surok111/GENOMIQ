@@ -124,6 +124,38 @@ class AnnotationTest(unittest.TestCase):
 
         return Fixture(sys.executable, root, self.paths[0]), info, script
 
+    def test_migration_0010_upgrades_postgresql_16_from_0009(self):
+        admin = test_database_url()
+        host, port, _ = database_identity(admin)
+        if host != "loopback" or port == "5432":
+            raise AssertionError("requires dedicated PostgreSQL 16 test cluster")
+        name = "test_annotation_upgrade_" + uuid.uuid4().hex
+        url = urlsplit(admin)._replace(path="/" + name).geturl()
+        with psycopg.connect(admin, autocommit=True) as control:
+            control.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            with psycopg.connect(url) as conn:
+                applied = upgrade(conn, target="0009_annotation")
+                self.assertEqual(applied[-1], "0009_annotation")
+                self.assertEqual(
+                    conn.execute("SELECT to_regclass('wes_wgs.annotation_run')").fetchone()[0],
+                    "wes_wgs.annotation_run",
+                )
+                added = upgrade(conn)
+                self.assertEqual(added, ["0010_annotation_requests"])
+                self.assertEqual(upgrade(conn), [])
+                for table in ("annotation_request", "annotation_request_event", "annotation_evidence"):
+                    self.assertIsNotNone(
+                        conn.execute("SELECT to_regclass(%s)", ("wes_wgs." + table,)).fetchone()[0]
+                    )
+                self.assertEqual(
+                    conn.execute("SELECT version FROM wes_wgs.schema_migration ORDER BY version DESC LIMIT 1").fetchone()[0],
+                    "0010_annotation_requests",
+                )
+        finally:
+            with psycopg.connect(admin, autocommit=True) as control:
+                control.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
     def test_local_execution_and_offline_reprocessing(self):
         config, info, script = self.local_fixture()
         rid = service.submit(self.conn, outcome=self.outcome, key="offline")
