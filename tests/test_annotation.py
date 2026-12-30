@@ -21,7 +21,7 @@ from psycopg import sql
 from tests.postgres_isolation import database_identity, test_database_url
 from tests.test_wes_wgs_reference_resources import fixture_bytes, make_manifest
 from tests.test_wes_wgs_reference_manifest import approved
-from annotation.engine import annotate, history, query
+from annotation.engine import annotate, compare_runs, history, query
 from annotation.__main__ import main
 from annotation.vep import Artifact, region_url
 from wes_wgs_ingest.edit import GenomicEdit
@@ -131,6 +131,33 @@ class AnnotationTest(unittest.TestCase):
         for table in ("annotation_artifact", "annotation_run", "annotation_event", "annotation_assertion"):
             with self.assertRaisesRegex(psycopg.Error, "immutable"):
                 self.conn.execute(sql.SQL("DELETE FROM wes_wgs.{}").format(sql.Identifier(table)))
+
+    def test_run_manifest_captures_provenance_and_comparison_preserves_history(self):
+        first = self.run_one(self.artifact)
+        second = self.run_one(replace(self.artifact, release="fixture.2"))
+        manifest = first["manifest"]
+        self.assertEqual(manifest["manifest_schema"], "genomiq.annotation-run/1")
+        self.assertEqual(manifest["engine"], "annotation/2")
+        self.assertEqual(manifest["adapter"], "ensembl-vep-region/1")
+        self.assertEqual(manifest["parameters"], {"mane": True})
+        self.assertEqual(manifest["reference"]["release_id"], "tiny-release")
+        self.assertEqual(manifest["reference"]["assembly"], "GRCh38")
+        self.assertEqual(manifest["reference"]["contig"], "chr1")
+        self.assertEqual(manifest["reference"]["manifest_sha256"], self.ctx.manifest_sha256)
+        self.assertEqual(manifest["source"]["release"], "fixture.1")
+        self.assertEqual(manifest["source"]["software"], "fixture")
+
+        comparison = compare_runs(self.conn, first["run_id"], second["run_id"])
+        self.assertTrue(comparison["same_semantic_object"])
+        self.assertFalse(comparison["same_provenance"])
+        self.assertIn("source", comparison["provenance_changes"])
+        self.assertTrue(comparison["results_identical"])
+        self.assertEqual(comparison["result_changes"]["output_paths"], [])
+        self.assertEqual(comparison["result_changes"]["assertion_paths"], [])
+        self.assertEqual(query(self.conn, first["run_id"]), first)
+        self.assertEqual(query(self.conn, second["run_id"]), second)
+        self.assertEqual(history(self.conn, first["semantic_key"])[-2:],
+                         [first["run_id"], second["run_id"]])
 
     def test_states(self):
         for mismatch in (dict(assembly_name="GRCh37"), dict(start=9), dict(allele_string="C/T")):
