@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 from annotation import local_vep, vep
 
+VERSION_OUTPUT = b"Versions:\n  ensembl-vep : 116.0\n  ensembl : 116\n"
+
 
 class LocalVepTest(unittest.TestCase):
     def setUp(self):
@@ -59,7 +61,7 @@ class LocalVepTest(unittest.TestCase):
         def run(args, **kwargs):
             calls.append((args, kwargs))
             if args[-1] == "--help":
-                return self._completed(args, stdout=b"ensembl-vep 116.0\n")
+                return self._completed(args, stdout=VERSION_OUTPUT)
             return self._completed(args, stdout=(json.dumps(self.row) + "\n").encode())
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
@@ -88,7 +90,7 @@ class LocalVepTest(unittest.TestCase):
 
         def run(args, **kwargs):
             if args[-1] == "--help":
-                return self._completed(args, stdout=b"ensembl-vep 116.0")
+                return self._completed(args, stdout=VERSION_OUTPUT)
             return self._completed(args, stdout=(json.dumps(row) + "\n").encode())
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
@@ -103,7 +105,7 @@ class LocalVepTest(unittest.TestCase):
     def test_rest_and_local_modes_produce_identical_projection(self):
         def run(args, **kwargs):
             if args[-1] == "--help":
-                return self._completed(args, stdout=b"ensembl-vep 116.0")
+                return self._completed(args, stdout=VERSION_OUTPUT)
             return self._completed(args, stdout=(json.dumps(self.row) + "\n").encode())
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
@@ -119,7 +121,7 @@ class LocalVepTest(unittest.TestCase):
 
     def test_release_mismatch_fails_before_annotation(self):
         def run(args, **kwargs):
-            return self._completed(args, stdout=b"ensembl-vep 115.0\n")
+            return self._completed(args, stdout=b"Versions:\n  ensembl-vep : 115.0\n  ensembl : 115\n")
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
             with self.assertRaisesRegex(local_vep.LocalVepError, "release_mismatch"):
@@ -141,7 +143,7 @@ class LocalVepTest(unittest.TestCase):
 
         def run(args, **kwargs):
             if args[-1] == "--help":
-                return self._completed(args, stdout=b"ensembl-vep 116.0")
+                return self._completed(args, stdout=VERSION_OUTPUT)
             return self._completed(args, returncode=2, stderr=b"failure")
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
