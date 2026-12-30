@@ -57,6 +57,17 @@ def process(request_id, retry):
         service.execute(conn, request_id, retry=retry)
 
 
+def recover_pending():
+    """Resume durable requests left pending or running by a previous Gateway process."""
+    with connection() as conn:
+        request_ids = service.recoverable(conn)
+    recovered = 0
+    for request_id in request_ids:
+        process(request_id, False)
+        recovered += 1
+    return recovered
+
+
 @router.post("/requests", status_code=202)
 def submit(body: Submission, tasks: BackgroundTasks, idempotency_key: str | None = Header(default=None)):
     with connection() as conn:
