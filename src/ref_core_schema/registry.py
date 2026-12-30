@@ -43,7 +43,7 @@ def register_object(conn, genomic_object: GenomicObject) -> None:
     """
     with conn.transaction():
         existing = conn.execute(
-            "SELECT object_type, lifecycle_state, created_at "
+            "SELECT object_type, lifecycle_state "
             "FROM ref_core.genomic_object WHERE object_id = %s",
             (genomic_object.id,),
         ).fetchone()
@@ -57,7 +57,6 @@ def register_object(conn, genomic_object: GenomicObject) -> None:
         elif (
             str(existing[0]) != genomic_object.object_type.value
             or str(existing[1]) != genomic_object.lifecycle_state.value
-            or existing[2] != genomic_object.created_at
         ):
             raise RegistryConflict("object_id_content_conflict")
 
