@@ -88,7 +88,10 @@ class Local:
                     stderr.flush()
                     stdout_size = stdout.tell()
                     stderr_size = stderr.tell()
-                    out = read_excerpt(stdout, self.max_output_bytes) if stdout_size <= self.max_output_bytes else b""
+                    out = read_excerpt(
+                        stdout, self.max_output_bytes if stdout_size <= self.max_output_bytes
+                        else min(self.max_output_bytes, 4096)
+                    )
                     err = read_excerpt(stderr, min(self.max_stderr_bytes, 4096))
                     if failure:
                         raise ExecutionError(failure, argv, out, err, process.returncode, started,
