@@ -82,6 +82,8 @@ class LocalVepTest(unittest.TestCase):
         self.assertEqual(artifact.provenance["execution_mode"], "LOCAL_OFFLINE")
         self.assertEqual(artifact.provenance["software_release"], "116.0")
         self.assertEqual(artifact.provenance["cache_release"], "116")
+        self.assertEqual(artifact.provenance["process_exit_code"], 0)
+        self.assertEqual(artifact.provenance["stderr_bytes"], 0)
         self.assertEqual(json.loads(artifact.raw), self.row)
 
     def test_local_jsonl_uses_pinned_assembly_when_cli_omits_it(self):
@@ -137,9 +139,11 @@ class LocalVepTest(unittest.TestCase):
 
     def test_timeout_and_nonzero_exit_are_not_accepted(self):
         with patch("annotation.local_vep.subprocess.run",
-                   side_effect=subprocess.TimeoutExpired("vep", 1)):
-            with self.assertRaisesRegex(local_vep.LocalVepError, "timeout"):
+                   side_effect=subprocess.TimeoutExpired("vep", 1, stderr=b"timed out")):
+            with self.assertRaisesRegex(local_vep.LocalVepError, "timeout") as timeout_error:
                 local_vep.fetch(self.edit, self.config)
+        self.assertTrue(timeout_error.exception.diagnostics["timed_out"])
+        self.assertEqual(timeout_error.exception.diagnostics["stderr_excerpt"], "timed out")
 
         def run(args, **kwargs):
             if args[-1] == "--help":
@@ -147,8 +151,10 @@ class LocalVepTest(unittest.TestCase):
             return self._completed(args, returncode=2, stderr=b"failure")
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
-            with self.assertRaisesRegex(local_vep.LocalVepError, "nonzero_exit"):
+            with self.assertRaisesRegex(local_vep.LocalVepError, "nonzero_exit") as exit_error:
                 local_vep.fetch(self.edit, self.config)
+        self.assertEqual(exit_error.exception.diagnostics["exit_code"], 2)
+        self.assertEqual(exit_error.exception.diagnostics["stderr_excerpt"], "failure")
 
     def test_invalid_or_multiple_json_records_are_rejected(self):
         for payload, reason in ((b"not-json\n", "json_invalid"),
