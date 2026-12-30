@@ -86,10 +86,16 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
             conn.execute("""
                 INSERT INTO ref_core.object_representation(
                     representation_id, object_id, object_type, representation_type,
-                    schema_version, reference_context, valid_from
-                ) VALUES (%s, %s, 'SNV', 'sequence_edit', '1',
+                    schema_version, payload_sha256, reference_context, valid_from
+                ) VALUES (%s, %s, 'SNV', 'sequence_edit', '1', %s,
                           '{"sequence_accession":"NC_000001.11"}', now())
-            """, (representation_id, object_id))
+            """, (representation_id, object_id, "0" * 64))
+            conn.execute("""
+                INSERT INTO ref_core.sequence_edit_representation(
+                    representation_id, object_type, sequence_accession,
+                    start0, deleted_sequence, inserted_sequence
+                ) VALUES (%s, 'SNV', 'NC_000001.11', 0, 'A', 'G')
+            """, (representation_id,))
             with self.assertRaises(psycopg.errors.ForeignKeyViolation):
                 with conn.transaction():
                     conn.execute("""
@@ -111,12 +117,13 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
             conn.execute("""
                 INSERT INTO ref_core.object_representation(
                     representation_id, object_id, object_type, representation_type,
-                    schema_version, reference_context, valid_from
-                ) VALUES (%s, %s, 'SNV', 'sequence_edit', '1',
+                    schema_version, payload_sha256, reference_context, valid_from
+                ) VALUES (%s, %s, 'SNV', 'sequence_edit', '1', %s,
                           '{"sequence_accession":"NC_000001.11"}', now()),
-                         (%s, %s, 'CNV', 'cnv', '1',
+                         (%s, %s, 'CNV', 'cnv', '1', %s,
                           '{"sequence_accession":"NC_000001.11"}', now())
-            """, (representation_id, object_id, cnv_representation_id, cnv_id))
+            """, (representation_id, object_id, "0" * 64,
+                  cnv_representation_id, cnv_id, "1" * 64))
             with self.assertRaises(psycopg.errors.CheckViolation):
                 with conn.transaction():
                     conn.execute("""
@@ -132,6 +139,17 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                             representation_id, sequence_accession, start0, end0, copy_number
                         ) VALUES (%s, 'NC_000001.11', 0, 10, 'NaN'::double precision)
                     """, (cnv_representation_id,))
+            conn.execute("""
+                INSERT INTO ref_core.sequence_edit_representation(
+                    representation_id, object_type, sequence_accession,
+                    start0, deleted_sequence, inserted_sequence
+                ) VALUES (%s, 'SNV', 'NC_000001.11', 0, 'A', 'G')
+            """, (representation_id,))
+            conn.execute("""
+                INSERT INTO ref_core.cnv_representation(
+                    representation_id, sequence_accession, start0, end0, copy_number
+                ) VALUES (%s, 'NC_000001.11', 0, 10, 2.0)
+            """, (cnv_representation_id,))
 
     def test_relationship_rule_rejects_invalid_direction(self):
         import psycopg
