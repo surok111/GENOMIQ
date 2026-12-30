@@ -1,2 +1,3 @@
 # Migration checksums use the exact bytes on disk. Keep older migrations untouched.
 0009_annotation.sql text eol=lf
+0010_annotation_requests.sql text eol=lf

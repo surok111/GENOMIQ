@@ -4,9 +4,11 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
+import gzip
 import io
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import threading
@@ -24,6 +26,8 @@ from tests.test_wes_wgs_reference_manifest import approved
 from annotation.engine import annotate, history, query
 from annotation.__main__ import main
 from annotation.vep import Artifact, region_url
+from annotation import service, vep
+from annotation.local import Local
 from wes_wgs_ingest.edit import GenomicEdit
 from wes_wgs_ingest.reference_resources import open_registered_reference
 from wes_wgs_ingest.sequence_normalize import normalize
@@ -71,7 +75,7 @@ class AnnotationTest(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         fasta, index = fixture_bytes()
         manifest = make_manifest(fasta, index)
-        paths = [Path(folder.name)/f for f in ("a.fa", "a.fai")]
+        paths = [Path(folder.name)/f for f in ("a.fa", "a.fa.fai")]
         cls.paths = paths
         paths[0].write_bytes(fasta)
         paths[1].write_bytes(index)
@@ -97,6 +101,174 @@ class AnnotationTest(unittest.TestCase):
 
     def run_one(self, artifact):
         return annotate(self.conn, self.outcome, self.reader, artifact=artifact)
+
+    def local_fixture(self):
+        root = self.paths[0].parent / self._testMethodName
+        directory = root / "homo_sapiens" / "116_GRCh38"
+        (directory/"1").mkdir(parents=True)
+        (directory/"1"/"1-100.gz").write_bytes(gzip.compress(b"fixture"))
+        info = directory/"info.txt"
+        info.write_text("species\thomo_sapiens\nassembly\tGRCh38\ncache_version\t116\n")
+        script = root/"test provider.py"
+        script.write_text(
+            "import sys, json\n"
+            "if '--help' in sys.argv: print('ensembl-vep : 116.fixture'); sys.exit()\n"
+            "assert '--offline' in sys.argv and '--cache' in sys.argv\n"
+            "assert sys.stdin.read().strip() == '1 2 2 C/G 1'\n"
+            "print('fixture stderr', file=sys.stderr)\n"
+            f"print({json.dumps(json.loads(self.artifact.raw)[0])!r})\n", encoding="utf-8")
+
+        class Fixture(Local):
+            def _invoke(self, argv, data=None):
+                return super()._invoke([argv[0], str(script), *argv[1:]], data)
+
+        return Fixture(sys.executable, root, self.paths[0]), info, script
+
+    def test_local_execution_and_offline_reprocessing(self):
+        config, info, script = self.local_fixture()
+        rid = service.submit(self.conn, outcome=self.outcome, key="offline")
+        self.assertEqual(service.status(self.conn, rid)["status"], "PENDING")
+        with patch("requests.Session.get", side_effect=AssertionError("network forbidden")):
+            result = service.execute(self.conn, rid, paths=(*self.paths,"fai"), local_config=config)
+            self.assertEqual(result["status"], "COMPLETED", result)
+            run = query(self.conn, result["run_id"])
+            self.assertEqual(run["manifest"]["execution"]["cache"], "116")
+            self.assertEqual(run["manifest"]["execution"]["exit_code"], 0)
+            self.assertIn("fixture stderr", run["manifest"]["execution"]["stderr"])
+            self.assertEqual(run["output"]["transcripts"][0]["locator"], "/transcript_consequences/0")
+            self.assertEqual(run["assertions"][0]["claim"]["state"], "CONFLICTING")
+            self.assertEqual(run["output"]["observations"][0]["state"], "ZERO")
+            script.unlink()
+            self.assertEqual(service.execute(self.conn, rid), result)
+            replay = service.submit(self.conn, outcome=self.outcome, reprocess_of=result["run_id"])
+            other = service.execute(self.conn, replay, paths=(*self.paths,"fai"))
+            self.assertNotEqual(other["run_id"], result["run_id"])
+            self.assertTrue(service.compare(self.conn, result["run_id"], other["run_id"])["same_output"])
+            self.assertEqual(service.execute(self.conn, replay), other)
+
+    def test_local_failures(self):
+        config, info, script = self.local_fixture()
+        original = info.read_text()
+        for invalid in (original.replace("GRCh38","GRCh37"), original.replace("116","115"),
+                        original.replace("homo_sapiens","other"), original.split("cache_version")[0]):
+            info.write_text(invalid)
+            with self.assertRaises(vep.Mismatch):
+                config.inspect()
+        info.write_text(original)
+        script.write_text("raise SystemExit(4)")
+        failed = annotate(self.conn, self.outcome, self.reader, local=config)
+        self.assertEqual(failed["status"], "FAILED")
+        self.assertEqual(failed["manifest"]["execution"]["exit_code"], 4)
+        script.write_text("import time; time.sleep(3)")
+        timeout = annotate(self.conn, self.outcome, self.reader, local=replace(config, timeout=0.1))
+        self.assertEqual(timeout["output"]["reason"], "local_timeout")
+
+    def test_request_interruption_and_conflict(self):
+        rid = service.submit(self.conn, object_type="CNV", key="unsupported")
+        with self.assertRaises(service.Conflict):
+            service.submit(self.conn, object_type="MNV", key="unsupported")
+        with self.assertRaises(ValueError):
+            service.submit(self.conn, outcome=self.outcome, provider="remote")
+        self.conn.execute("INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)", (rid,))
+        result = service.execute(self.conn, rid)
+        self.assertEqual(result["status"], "UNSUPPORTED")
+        self.assertEqual(result["events"][1]["error"], "interrupted")
+        with self.assertRaises(psycopg.errors.ForeignKeyViolation):
+            self.conn.execute("INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase,error) VALUES (%s,3,2,'error')", (rid,))
+        with self.assertRaisesRegex(psycopg.Error, "immutable"):
+            self.conn.execute("DELETE FROM wes_wgs.annotation_request WHERE request_id=%s", (rid,))
+
+    def test_concurrent_submission_and_retry(self):
+        barrier = threading.Barrier(2)
+        def worker(_):
+            with psycopg.connect(self.url, autocommit=True) as conn:
+                barrier.wait(timeout=10)
+                rid = service.submit(conn, outcome=self.outcome, key="concurrent")
+                return service.execute(conn, rid, paths=(None,None,None))
+        with ThreadPoolExecutor(2) as pool:
+            a,b = pool.map(worker, range(2))
+        self.assertEqual(a,b)
+        self.assertEqual(a["status"], "BLOCKED")
+        config, _, _ = self.local_fixture()
+        retry = service.execute(self.conn, a["request_id"], retry=True,
+                                paths=(*self.paths,"fai"), local_config=config)
+        self.assertEqual((retry["attempt"], retry["status"]), (2,"COMPLETED"))
+
+    def test_gateway_to_postgres(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from gateway.app.api.annotations import router
+        app = FastAPI()
+        app.include_router(router)
+        config, _, _ = self.local_fixture()
+        env = dict(WES_WGS_DATABASE_URL=self.url, GENOMIQ_ANNOTATION_TOKEN="fixture-token",
+                   GENOMIQ_FASTA=str(self.paths[0]), GENOMIQ_FAI=str(self.paths[1]))
+        with patch.dict(os.environ, env), patch.object(Local, "configured", return_value=config), TestClient(app) as client:
+            path = "/v1/annotations/requests"
+            body = {"normalized": json.loads(self.outcome.to_json())}
+            self.assertEqual(client.post(path, json=body).status_code, 401)
+            client.headers.update({"Authorization":"Bearer fixture-token", "Idempotency-Key":"gateway-test"})
+            self.assertEqual(client.post(path, json=dict(body, provider="remote")).status_code, 422)
+            self.assertEqual(client.post(path, json=dict(body, executable="anything")).status_code, 422)
+            sent = client.post(path, json=body)
+            self.assertEqual(sent.status_code, 202, sent.text)
+            rid = sent.json()["request_id"]
+            state = client.get(path + "/" + rid).json()
+            self.assertEqual(state["status"], "COMPLETED", state)
+            self.assertEqual(client.post(path, json=body).json()["run_id"], state["run_id"])
+            self.assertEqual(client.post(path, json={"object_type":"gene"}).status_code, 409)
+            run = client.get("/v1/annotations/runs/" + state["run_id"]).json()
+            self.assertNotIn("execution", run["manifest"])
+            self.assertEqual(run["output"]["genes"], ["gene"])
+
+    def test_durable_failed_write(self):
+        rid = service.submit(self.conn, outcome=self.outcome, key="fail-write")
+        with patch("annotation.engine.query", side_effect=psycopg.IntegrityError("fixture")):
+            result = service.execute(self.conn, rid, paths=(None,None,None))
+        self.assertEqual(result["status"], "FAILED")
+        self.assertEqual(result["error"], "IntegrityError")
+        self.assertIsNone(self.conn.execute(
+            "SELECT run_id FROM wes_wgs.annotation_run WHERE manifest->>'request_id'=%s", (rid,)).fetchone())
+        self.assertEqual(service.status(self.conn, rid), result)
+
+    def test_digest_checks(self):
+        from annotation.engine import saved_artifact
+        run = self.run_one(self.artifact)
+        run["manifest"]["source"]["sha256"] = "0"*64
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            saved_artifact(self.conn, run)
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.conn.execute("""INSERT INTO wes_wgs.annotation_artifact
+                SELECT repeat('a',64),provider,dataset,release,source_url,retrieved_at,rights,
+                       repeat('0',64),payload FROM wes_wgs.annotation_artifact WHERE artifact_id=%s""",
+                (run["artifact_id"],))
+
+    def test_remote_transient_and_rate_limit(self):
+        import requests
+        def reply(data, code=200):
+            r = requests.Response()
+            r.status_code = code
+            r._content = data
+            r.headers["Retry-After"] = "0"
+            return r
+        versions = [reply(b'{"releases":[116]}'), reply(b'{"release":116}')]
+        responses = versions + [reply(b"", 429), reply(self.artifact.raw)] + versions
+        with patch("requests.Session.get", side_effect=responses):
+            result = annotate(self.conn, self.outcome, self.reader, online=True)
+            self.assertEqual(result["status"], "COMPLETED")
+            self.assertEqual(result["manifest"]["execution"]["http_status"], 200)
+        changed = versions + [reply(self.artifact.raw), reply(b'{"releases":[117]}'), versions[1]]
+        with patch("requests.Session.get", side_effect=changed):
+            blocked = annotate(self.conn, self.outcome, self.reader, online=True)
+            self.assertEqual(blocked["status"], "BLOCKED")
+            self.assertEqual(blocked["output"]["reason"], "release_changed")
+            self.assertEqual(blocked["manifest"]["source"]["release"], "UNKNOWN")
+            self.assertIsNotNone(blocked["artifact_id"])
+        with patch("requests.Session.get", return_value=reply(b"",429)) as get:
+            self.assertEqual(annotate(self.conn,self.outcome,self.reader,online=True)["output"]["reason"], "rate_limited")
+            self.assertEqual(get.call_count,3)
+        with patch("requests.Session.get", side_effect=requests.Timeout), patch("annotation.vep.time.sleep"):
+            self.assertEqual(annotate(self.conn,self.outcome,self.reader,online=True)["status"], "FAILED")
 
     def test_query_provenance_and_conflicts(self):
         run = self.run_one(self.artifact)
@@ -133,6 +305,12 @@ class AnnotationTest(unittest.TestCase):
                 self.conn.execute(sql.SQL("DELETE FROM wes_wgs.{}").format(sql.Identifier(table)))
 
     def test_states(self):
+        broken = json.loads(self.artifact.raw)
+        del broken[0]["transcript_consequences"][0]["gene_id"]
+        subset = self.run_one(replace(self.artifact, raw=json.dumps(broken).encode()))
+        self.assertEqual(subset["status"], "PARTIAL")
+        self.assertEqual(subset["output"]["incomplete_transcript_indexes"], [0])
+        self.assertEqual(subset["output"]["transcripts"][0]["transcript_id"], "t2")
         for mismatch in (dict(assembly_name="GRCh37"), dict(start=9), dict(allele_string="C/T")):
             blocked = self.run_one(response(self.outcome.result_edit, **mismatch))
             self.assertEqual(blocked["status"], "BLOCKED")

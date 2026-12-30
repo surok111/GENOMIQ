@@ -1,17 +1,21 @@
 """Opt-in human GRCh38 Ensembl VEP region connector. No user uploads."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import re
+import time
 
 import requests
 
 ROOT = "https://rest.ensembl.org"
-ADAPTER = "ensembl-vep-region/1"
+ADAPTER = "ensembl-vep-region/2"
 RIGHTS = {
     "terms": "https://www.ensembl.org/info/about/legal/disclaimer.html",
     "attribution": "Ensembl / EMBL-EBI; check third-party attribution separately",
     "commercial_use": "UNKNOWN", "redistribution": "UNKNOWN", "share_alike": "UNKNOWN",
+    "license": "UNKNOWN", "derivative_database": "UNKNOWN", "storage": "UNKNOWN",
+    "retrieval": "UNKNOWN", "review": "REVIEW_REQUIRED",
+    "restrictions": "Check third-party terms before exporting any underlying data.",
 }
 
 
@@ -26,8 +30,12 @@ class Artifact:
     software: str
     retrieved_at: datetime
     raw: bytes
+    mode: str = "remote"
+    metadata: dict = field(default_factory=dict)
 
     def __post_init__(self):
+        if self.mode not in ("remote", "local"):
+            raise ValueError("invalid_provider")
         if not self.release.strip() or not self.software.strip() or not self.url:
             raise ValueError("versioned artifact metadata required")
         if self.retrieved_at.utcoffset() is None or not isinstance(self.raw, bytes):
@@ -42,17 +50,36 @@ def region_url(edit):
             f"{edit.alt or '-'}?mane=1")
 
 
+def remote_versions():
+    return _request(None)
+
+
 def fetch(edit):
-    url = region_url(edit)
+    return _request(region_url(edit))
+
+
+def _request(url):
     with requests.Session() as session:
         session.headers.update({"Content-Type": "application/json", "Accept": "application/json"})
 
         def get(endpoint):
-            response = session.get(endpoint, timeout=(5, 40), allow_redirects=False)
-            if response.is_redirect:
-                raise Mismatch("unexpected_redirect")
-            response.raise_for_status()
-            return response
+            for attempt in range(3):
+                try:
+                    response = session.get(endpoint, timeout=(5, 40), allow_redirects=False)
+                except (requests.Timeout, requests.ConnectionError):
+                    if attempt == 2:
+                        raise
+                    time.sleep(2**attempt)
+                    continue
+                if response.is_redirect:
+                    raise Mismatch("unexpected_redirect")
+                if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    delay = response.headers.get("Retry-After", str(2**attempt))
+                    if delay.isdigit() and int(delay) <= 10:
+                        time.sleep(int(delay))
+                        continue
+                response.raise_for_status()
+                return response
 
         def versions():
             releases = get(ROOT + "/info/data").json()["releases"]
@@ -62,11 +89,23 @@ def fetch(edit):
             return str(releases[0]), str(software)
 
         before = versions()
-        data = get(url).content
+        if url is None:
+            return dict(release=before[0], software=before[1], cache="UNKNOWN")
+        response = get(url)
+        data = response.content
         received = datetime.now(timezone.utc)
-        if versions() != before:
-            raise Mismatch("release_changed")
-        return Artifact(url, *before, received, data)
+        metadata = {
+            "http_status": response.status_code, "content_type": response.headers.get("Content-Type"),
+            "etag": response.headers.get("ETag"), "date": response.headers.get("Date")}
+        try:
+            if versions() != before:
+                metadata["verification_error"] = "release_changed"
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            metadata["verification_error"] = "release_unverified"
+        if "verification_error" in metadata:
+            metadata["versions_before"] = before
+            before = ("UNKNOWN", "UNKNOWN")
+        return Artifact(url, *before, received, data, metadata=metadata)
 
 
 def _records(items):
@@ -78,23 +117,26 @@ def _records(items):
 def project(edit, artifact):
     """Only exact forward-strand allele matches contribute evidence."""
     rows = json.loads(artifact.raw)
+    if artifact.mode == "local" and isinstance(rows, dict):
+        rows = [rows]
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         raise ValueError("expected one VEP response")
     row = rows[0]
     alt = edit.alt or "-"
     binding = dict(assembly_name="GRCh38", seq_region_name=edit.reference.contig.removeprefix("chr"),
                    strand=1, start=edit.start+1, end=edit.end, allele_string=f"{edit.ref or '-'}/{alt}")
-    if artifact.url != region_url(edit) or any(row.get(k) != v for k, v in binding.items()):
+    if artifact.url != source_locator(edit, artifact.mode) or any(row.get(k) != v for k, v in binding.items()):
         raise Mismatch("vep_binding_mismatch")
 
-    transcripts, observations, assertions, xrefs = [], [], [], []
+    transcripts, observations, assertions, xrefs, incomplete = [], [], [], [], []
     for i, t in _records(row.get("transcript_consequences", [])):
         if t.get("variant_allele") != alt:
             raise Mismatch("transcript_allele_mismatch")
-        terms = t["consequence_terms"]
+        terms = t.get("consequence_terms")
         if not (isinstance(terms, list) and terms and all(isinstance(x, str) and x for x in terms)
-                and all(isinstance(t[k], str) and t[k] for k in ("gene_id", "transcript_id"))):
-            raise ValueError("invalid consequence")
+                and all(isinstance(t.get(k), str) and t[k] for k in ("gene_id", "transcript_id"))):
+            incomplete.append(i)
+            continue
         transcript = {key: t[key] for key in ("gene_id", "transcript_id", "gene_symbol",
                       "hgnc_id", "biotype", "consequence_terms", "mane_select", "amino_acids") if key in t}
         transcript.update(locator=f"/0/transcript_consequences/{i}",
@@ -136,8 +178,18 @@ def project(edit, artifact):
             if "somatic" in record and type(record["somatic"]) is int and record["somatic"] in (0, 1):
                 assertions.append(dict(record_id=record["id"], locator=f"{locator}/somatic",
                                        claim={"source_somatic_flag": record["somatic"]}))
+    if incomplete and not transcripts:
+        raise ValueError("no valid transcript consequence")
     transcript_state = "NOT_FOUND" if "transcript_consequences" in row else "UNKNOWN"
+    if artifact.mode == "local":
+        for item in transcripts + observations + assertions + xrefs:
+            item["locator"] = item["locator"].removeprefix("/0")
     return dict(transcripts=transcripts, genes=sorted({t["gene_id"] for t in transcripts}),
                 transcript_state="PRESENT" if transcripts else transcript_state,
                 population_state="PRESENT" if observations else "UNKNOWN",
-                observations=observations, xrefs=xrefs), assertions
+                incomplete_transcript_indexes=incomplete, observations=observations, xrefs=xrefs), assertions
+
+
+def source_locator(edit, mode):
+    url = region_url(edit)
+    return url if mode == "remote" else url.replace(ROOT, "local://ensembl")
