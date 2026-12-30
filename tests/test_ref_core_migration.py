@@ -46,7 +46,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
         import psycopg
 
         with psycopg.connect(self.url) as conn:
-            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items"])
+            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items", "0004_ingestion_staging"])
             self.assertEqual(upgrade(conn), [])
             self.assertEqual(status(conn)["head"], head_version())
             types = {
@@ -71,6 +71,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 "haplotype_representation", "haplotype_component", "gene_representation",
                 "genomic_region_representation", "transcript_representation",
                 "protein_representation", "canonical_identity", "external_cross_reference", "annotation_item",
+                "ingestion_run", "staged_artifact", "staged_source_record",
             }.issubset(tables))
 
     def test_type_specific_foreign_key_rejects_mismatched_payload(self):
