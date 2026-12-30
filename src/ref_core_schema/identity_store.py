@@ -45,13 +45,15 @@ def persist_canonical_identity(conn, representation: ObjectRepresentation,
         raise ValueError("canonical_identity_object_type_mismatch")
     identity_id = uuid4()
     with conn.transaction():
-        conn.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            (f"{identity.profile}:{identity.object_type}:{identity.key}",),
-        )
+        # Always lock the representation first, then its digest key. This
+        # stable order prevents a same-representation/different-key deadlock.
         conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (f"representation:{identity.profile}:{representation.id}",),
+        )
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"{identity.profile}:{identity.object_type}:{identity.key}",),
         )
         existing_representation = conn.execute(
             "SELECT identity_id, object_id, object_type, canonical_key, canonical_bytes "
