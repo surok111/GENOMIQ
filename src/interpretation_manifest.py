@@ -24,6 +24,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from artifact_hash import file_sha256 as file_sha256
+
 MANIFEST_VERSION = 1
 
 _HEX = frozenset("0123456789abcdef")
@@ -43,15 +45,6 @@ def sha256_canonical(value: Any) -> str:
         allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
-
-
-def file_sha256(path: Path) -> str:
-    """Hash the file's raw bytes. The file is not decoded and not written."""
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def rules_hash(interpreter) -> str:
