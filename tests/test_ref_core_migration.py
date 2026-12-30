@@ -338,7 +338,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
             conn.execute("""INSERT INTO ref_core.ingestion_run(
                 run_id,dataset_id,release_id,rights_assessment_id,rights_policy_version,
                 adapter_name,adapter_version,requested_by,purpose,status
-            ) VALUES (%s,%s,%s,%s,'rights-v1','adapter','1','test','research','READY')""",
+            ) VALUES (%s,%s,%s,%s,'rights-v1','adapter','1','test','research','CREATED')""",
                 (run_id,uuid.uuid4(),uuid.uuid4(),uuid.uuid4()))
             conn.execute("""INSERT INTO ref_core.staged_artifact(
                 artifact_id,run_id,source_uri,media_type,byte_size,sha256,retrieved_at
