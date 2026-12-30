@@ -529,6 +529,38 @@ class StagingDatabaseTest(unittest.TestCase):
             )
             return cur.fetchone()
 
+    def test_concurrent_replay_sees_committed_insert(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import time
+        import psycopg
+
+        record = _record(VariationID=str(DIRECT_ID))
+        now = datetime.now(timezone.utc)
+        with psycopg.connect(self.url) as other, ThreadPoolExecutor(max_workers=1) as pool:
+            first = upsert_records(self.conn, [record], now)
+            self.assertEqual(first.inserted, 1)
+            replay = pool.submit(upsert_records, other, [record], now)
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    blockers, = self.conn.execute(
+                        "SELECT pg_blocking_pids(%s)", (other.info.backend_pid,)
+                    ).fetchone()
+                    if self.conn.info.backend_pid in blockers:
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("concurrent writer did not wait for the first transaction")
+            finally:
+                self.conn.commit()
+            result = replay.result(timeout=10)
+            self.assertEqual((result.inserted, result.updated, result.unchanged), (0, 0, 1))
+            count, = other.execute(
+                "SELECT count(*) FROM pending_changes WHERE source='clinvar' AND source_record_id=%s",
+                (str(DIRECT_ID),),
+            ).fetchone()
+            self.assertEqual(count, 1)
+
     def test_schema_columns(self):
         with self.conn.cursor() as cur:
             cur.execute(

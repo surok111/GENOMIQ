@@ -128,6 +128,13 @@ def upsert_records(conn, records: list[dict], retrieved_at: datetime) -> UpsertS
     On a database error the connection is rolled back and
     ``ClinVarPersistError`` is raised.
     """
+    if getattr(conn, "autocommit", False):
+        with conn.transaction():
+            return _upsert_batch(conn, records, retrieved_at)
+    return _upsert_batch(conn, records, retrieved_at)
+
+
+def _upsert_batch(conn, records: list[dict], retrieved_at: datetime) -> UpsertStats:
     prepared: list[tuple] = []
     ids: list[int] = []
     hashes: dict[int, str] = {}
@@ -168,6 +175,9 @@ def upsert_records(conn, records: list[dict], retrieved_at: datetime) -> UpsertS
     stats = UpsertStats()
     try:
         with conn.cursor() as cur:
+            # Serialize staging writers before reading the review preimage.
+            # Row locks alone cannot protect a VariationID that is still absent.
+            cur.execute("LOCK TABLE clinvar_staging IN SHARE ROW EXCLUSIVE MODE")
             cur.execute(
                 """
                 SELECT clinvar_variation_id, content_sha256, rcv_accession,
@@ -222,9 +232,11 @@ def upsert_records(conn, records: list[dict], retrieved_at: datetime) -> UpsertS
                     stats.unchanged += 1
         _queue_clinvar_changes(conn, prepared, existing, existing_snapshot, hashes, written)
     except ClinVarPersistError:
-        conn.rollback()
+        if not getattr(conn, "autocommit", False):
+            conn.rollback()
         raise
     except psycopg.Error as exc:
-        conn.rollback()
+        if not getattr(conn, "autocommit", False):
+            conn.rollback()
         raise ClinVarPersistError("ClinVar staging upsert failed") from exc
     return stats
