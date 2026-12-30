@@ -191,6 +191,19 @@ class BreakendOrientation(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class PhaseStatus(StrEnum):
+    PHASED = "PHASED"
+    PARTIALLY_PHASED = "PARTIALLY_PHASED"
+    UNPHASED = "UNPHASED"
+    UNKNOWN = "UNKNOWN"
+
+
+class ComponentOrderSemantics(StrEnum):
+    UNORDERED = "UNORDERED"
+    SOURCE_ORDERED = "SOURCE_ORDERED"
+    METHOD_ORDERED = "METHOD_ORDERED"
+
+
 @dataclass(frozen=True, slots=True)
 class SVBreakend:
     sequence_accession: str
@@ -274,10 +287,23 @@ class RepeatExpansionRepresentation:
 @dataclass(frozen=True, slots=True)
 class HaplotypeRepresentation:
     component_object_ids: tuple[UUID, ...]
-    phase_status: str
+    phase_status: PhaseStatus | str
+    component_order_semantics: ComponentOrderSemantics = ComponentOrderSemantics.UNORDERED
+    phase_set_id: str | None = None
 
     def __post_init__(self) -> None:
-        _nonempty(self.phase_status, "phase_status")
+        try:
+            phase = PhaseStatus(self.phase_status)
+        except (TypeError, ValueError) as exc:
+            raise DomainValidationError("invalid_haplotype_phase_status") from exc
+        object.__setattr__(self, "phase_status", phase)
+        try:
+            order = ComponentOrderSemantics(self.component_order_semantics)
+        except (TypeError, ValueError) as exc:
+            raise DomainValidationError("invalid_component_order_semantics") from exc
+        object.__setattr__(self, "component_order_semantics", order)
+        if self.phase_set_id is not None:
+            _nonempty(self.phase_set_id, "phase_set_id")
         if not self.component_object_ids:
             raise DomainValidationError("haplotype_requires_components")
         if len(set(self.component_object_ids)) != len(self.component_object_ids):
