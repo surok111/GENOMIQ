@@ -1,0 +1,119 @@
+"""Contract tests for the local VEP adapter; no VEP binary or network required."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import json
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from annotation import local_vep
+
+
+class LocalVepTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        root = Path(self.folder.name)
+        self.cache = root / "cache"
+        (self.cache / "homo_sapiens" / "116_GRCh38").mkdir(parents=True)
+        self.fasta = root / "reference.fa"
+        self.fasta.write_text(">1\\nACGT\\n", encoding="ascii")
+        self.executable = root / "vep"
+        self.executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="ascii")
+        self.executable.chmod(0o755)
+        self.config = local_vep.Config(
+            executable=str(self.executable),
+            cache_dir=self.cache,
+            cache_release="116",
+            fasta_path=self.fasta,
+        )
+        self.edit = SimpleNamespace(
+            reference=SimpleNamespace(
+                assembly="GRCh38", contig="chr1", sequence_sha256="a" * 64,
+            ),
+            start=2, end=3, ref="C", alt="G",
+        )
+        self.row = {
+            "assembly_name": "GRCh38", "seq_region_name": "1",
+            "start": 3, "end": 3, "strand": 1, "allele_string": "C/G",
+            "transcript_consequences": [], "colocated_variants": [],
+        }
+
+    def _completed(self, args, returncode=0, stdout=b"", stderr=b""):
+        return subprocess.CompletedProcess(args, returncode, stdout, stderr)
+
+    def test_fetch_runs_offline_with_explicit_cache_and_region_input(self):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append((args, kwargs))
+            if args[-1] == "--help":
+                return self._completed(args, stdout=b"ensembl-vep 116.0\\n")
+            return self._completed(args, stdout=(json.dumps(self.row) + "\\n").encode())
+
+        with patch("annotation.local_vep.subprocess.run", side_effect=run):
+            artifact = local_vep.fetch(self.edit, self.config)
+
+        command, kwargs = calls[-1]
+        self.assertIn("--offline", command)
+        self.assertIn("--cache", command)
+        self.assertIn("--cache_version", command)
+        self.assertEqual(command[command.index("--cache_version") + 1], "116")
+        self.assertEqual(command[command.index("--input_data") + 1], "1:3-3:1/G")
+        self.assertEqual(command[command.index("--format") + 1], "region")
+        self.assertEqual(command[command.index("--output_file") + 1], "STDOUT")
+        self.assertFalse(kwargs["shell"])
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("VEP_CACHE", kwargs["env"])
+        self.assertEqual(artifact.dataset, "human/vep/region/local-cache")
+        self.assertEqual(artifact.provenance["execution_mode"], "LOCAL_OFFLINE")
+        self.assertEqual(artifact.provenance["software_release"], "116.0")
+        self.assertEqual(artifact.provenance["cache_release"], "116")
+        self.assertEqual(json.loads(artifact.raw), [self.row])
+
+    def test_release_mismatch_fails_before_annotation(self):
+        def run(args, **kwargs):
+            return self._completed(args, stdout=b"ensembl-vep 115.0\\n")
+
+        with patch("annotation.local_vep.subprocess.run", side_effect=run):
+            with self.assertRaisesRegex(local_vep.LocalVepError, "release_mismatch"):
+                local_vep.fetch(self.edit, self.config)
+
+    def test_missing_cache_release_fails_closed(self):
+        config = local_vep.Config(
+            executable=str(self.executable), cache_dir=self.cache,
+            cache_release="115", fasta_path=self.fasta,
+        )
+        with self.assertRaisesRegex(local_vep.LocalVepError, "cache_release_missing"):
+            local_vep.fetch(self.edit, config)
+
+    def test_timeout_and_nonzero_exit_are_not_accepted(self):
+        with patch("annotation.local_vep.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired("vep", 1)):
+            with self.assertRaisesRegex(local_vep.LocalVepError, "timeout"):
+                local_vep.fetch(self.edit, self.config)
+
+        def run(args, **kwargs):
+            if args[-1] == "--help":
+                return self._completed(args, stdout=b"ensembl-vep 116.0")
+            return self._completed(args, returncode=2, stderr=b"failure")
+
+        with patch("annotation.local_vep.subprocess.run", side_effect=run):
+            with self.assertRaisesRegex(local_vep.LocalVepError, "nonzero_exit"):
+                local_vep.fetch(self.edit, self.config)
+
+    def test_invalid_or_multiple_json_records_are_rejected(self):
+        for payload, reason in ((b"not-json\\n", "json_invalid"),
+                                (b"{}\\n{}\\n", "cardinality_invalid")):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(local_vep.LocalVepError, reason):
+                    local_vep._parse_json_lines(payload, 1024)
+
+    def test_output_size_limit_is_enforced(self):
+        with self.assertRaisesRegex(local_vep.LocalVepError, "too_large"):
+            local_vep._parse_json_lines(b" " * 1025, 1024)
+
+
+if __name__ == "__main__":
+    unittest.main()
