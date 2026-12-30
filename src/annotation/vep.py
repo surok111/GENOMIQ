@@ -32,8 +32,16 @@ class Artifact:
     provenance: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        if not self.release.strip() or not self.software.strip() or not self.url:
+        if (not isinstance(self.provider, str) or not self.provider.strip()
+                or not isinstance(self.dataset, str) or not self.dataset.strip()
+                or not isinstance(self.release, str) or not self.release.strip()
+                or not isinstance(self.software, str) or not self.software.strip()
+                or not isinstance(self.url, str) or not self.url):
             raise ValueError("versioned artifact metadata required")
+        if (not isinstance(self.provenance, dict)
+                or {"provider", "dataset", "url", "release", "software", "cache", "sha256"}
+                .intersection(self.provenance)):
+            raise ValueError("artifact provenance contains invalid or reserved fields")
         if self.retrieved_at.utcoffset() is None or not isinstance(self.raw, bytes):
             raise ValueError("expected timestamp with timezone and raw bytes")
 
