@@ -88,7 +88,10 @@ def project(edit, artifact):
         raise Mismatch("vep_binding_mismatch")
 
     transcripts, observations, assertions, xrefs = [], [], [], []
-    for i, t in _records(row.get("transcript_consequences", [])):
+    transcript_items = row.get("transcript_consequences")
+    if transcript_items is None:
+        transcript_items = []
+    for i, t in _records(transcript_items):
         if t.get("variant_allele") != alt:
             raise Mismatch("transcript_allele_mismatch")
         terms = t["consequence_terms"]
@@ -101,7 +104,10 @@ def project(edit, artifact):
                           mane_state="PRESENT" if t.get("mane_select") else "UNKNOWN")
         transcripts.append(transcript)
 
-    for i, record in _records(row.get("colocated_variants", [])):
+    colocated_items = row.get("colocated_variants")
+    if colocated_items is None:
+        colocated_items = []
+    for i, record in _records(colocated_items):
         if (record.get("seq_region_name"), record.get("start"), record.get("end"), record.get("strand")) != (
                 binding["seq_region_name"], edit.start+1, edit.end, 1):
             continue
@@ -112,7 +118,17 @@ def project(edit, artifact):
         ref = dict(record_id=record["id"], locator=locator)
         xrefs.append(ref)
         # Only expose population-specific measurements for the exact alternate.
-        for population, value in record.get("frequencies", {}).get(alt, {}).items():
+        frequencies = record.get("frequencies")
+        if frequencies is None:
+            frequencies = {}
+        if not isinstance(frequencies, dict):
+            raise ValueError("invalid frequencies")
+        allele_frequencies = frequencies.get(alt)
+        if allele_frequencies is None:
+            allele_frequencies = {}
+        if not isinstance(allele_frequencies, dict):
+            raise ValueError("invalid allele frequencies")
+        for population, value in allele_frequencies.items():
             if population not in {"afr", "amr", "eas", "eur", "sas"} or value is None:
                 continue
             if type(value) not in (int, float) or not 0 <= value <= 1:
@@ -120,7 +136,12 @@ def project(edit, artifact):
             observations.append(dict(**ref, population=population, frequency=value))
         # Membership is an attributed record-level claim, never a clinical conclusion.
         if len(alleles) == 2:
-            for namespace, labels in record.get("var_synonyms", {}).items():
+            synonyms = record.get("var_synonyms")
+            if synonyms is None:
+                synonyms = {}
+            if not isinstance(synonyms, dict) or not all(isinstance(k, str) for k in synonyms):
+                raise ValueError("invalid variant synonyms")
+            for namespace, labels in synonyms.items():
                 if not isinstance(labels, list):
                     raise ValueError("invalid synonyms")
                 token = namespace.replace("~", "~0").replace("/", "~1")
@@ -129,14 +150,20 @@ def project(edit, artifact):
                         assertions.append(dict(record_id=record["id"],
                                                locator=f"{locator}/var_synonyms/{token}/{j}",
                                                claim={"namespace": namespace, "external_synonym": label}))
-            for j, pmid in enumerate(record.get("pubmed", [])):
+            publications = record.get("pubmed")
+            if publications is None:
+                publications = []
+            if not isinstance(publications, list):
+                raise ValueError("invalid publication references")
+            for j, pmid in enumerate(publications):
                 if str(pmid).isdigit():
                     assertions.append(dict(record_id=record["id"], locator=f"{locator}/pubmed/{j}",
                                            claim={"publication_xref": str(pmid)}))
             if "somatic" in record and type(record["somatic"]) is int and record["somatic"] in (0, 1):
                 assertions.append(dict(record_id=record["id"], locator=f"{locator}/somatic",
                                        claim={"source_somatic_flag": record["somatic"]}))
-    transcript_state = "NOT_FOUND" if "transcript_consequences" in row else "UNKNOWN"
+    transcript_state = ("UNKNOWN" if "transcript_consequences" not in row
+                        or row["transcript_consequences"] is None else "NOT_FOUND")
     return dict(transcripts=transcripts, genes=sorted({t["gene_id"] for t in transcripts}),
                 transcript_state="PRESENT" if transcripts else transcript_state,
                 population_state="PRESENT" if observations else "UNKNOWN",
