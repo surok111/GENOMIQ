@@ -280,7 +280,7 @@ class CanonicalIdentityTests(unittest.TestCase):
     def test_canonical_json_preserves_boolean_integer_and_null_distinctions(self):
         self.assertNotEqual(canonical_json_bytes({"v": True}), canonical_json_bytes({"v": 1}))
         self.assertNotEqual(canonical_json_bytes({"v": None}), canonical_json_bytes({"v": 0}))
-        self.assertEqual(canonical_json_bytes({"v": -1}), b'{"v":-1}\\n')
+        self.assertEqual(canonical_json_bytes({"v": -1}), b'{"v":-1}\n')
 
 
 if __name__ == "__main__":
