@@ -117,11 +117,17 @@ def _sequence_identity(rep: ObjectRepresentation, sequence_accession: str) -> di
         raise IdentityUnresolved("reference_context_missing")
     if context.sequence_accession not in (None, sequence_accession):
         raise IdentityUnresolved("reference_sequence_conflict")
+    if context.sequence_accession is not None and context.sequence_accession != sequence_accession:
+        raise IdentityUnresolved("reference_sequence_conflict")
     if context.sequence_digest is not None:
-        sequence = {"kind": "sha256", "value": context.sequence_digest}
+        sequence = {
+            "kind": "sha256",
+            "algorithm": "sha256",
+            "value": context.sequence_digest,
+            "accession": context.sequence_accession,
+            "version": context.sequence_version,
+        }
     elif context.sequence_accession and context.sequence_version:
-        if context.sequence_accession != sequence_accession:
-            raise IdentityUnresolved("reference_sequence_conflict")
         sequence = {
             "kind": "accession_version",
             "accession": context.sequence_accession,
