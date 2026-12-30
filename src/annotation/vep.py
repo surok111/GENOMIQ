@@ -67,7 +67,7 @@ def _request(url):
         def get(endpoint):
             for attempt in range(3):
                 try:
-                    response = session.get(endpoint, timeout=(5, 40), allow_redirects=False)
+                    response = session.get(endpoint, timeout=(5, 40), allow_redirects=False, stream=True)
                 except (requests.Timeout, requests.ConnectionError):
                     if attempt == 2:
                         raise
@@ -97,9 +97,25 @@ def _request(url):
         length = response.headers.get("Content-Length")
         if length and length.isdigit() and int(length) > MAX_RESPONSE_BYTES:
             raise Mismatch("provider_response_too_large")
-        data = response.content
-        if len(data) > MAX_RESPONSE_BYTES:
-            raise Mismatch("provider_response_too_large")
+        try:
+            if response.raw is None:
+                # Lightweight response fixtures may provide only an in-memory body.
+                data = response.content
+                if len(data) > MAX_RESPONSE_BYTES:
+                    raise Mismatch("provider_response_too_large")
+            else:
+                chunks = []
+                size = 0
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > MAX_RESPONSE_BYTES:
+                        raise Mismatch("provider_response_too_large")
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+        finally:
+            response.close()
         received = datetime.now(timezone.utc)
         metadata = {
             "http_status": response.status_code, "content_type": response.headers.get("Content-Type"),
