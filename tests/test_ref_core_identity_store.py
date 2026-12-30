@@ -133,15 +133,16 @@ class CanonicalIdentityPersistenceTest(unittest.TestCase):
 
         object_id = uuid.uuid4()
         rep = self._representation(object_id)
+        other_rep = self._representation(object_id, start0=101)
         identity = canonical_identity(rep)
         with psycopg.connect(self.url) as conn:
             upgrade(conn)
-            register_object(conn, GenomicObject(object_id, ObjectType.SNV, (rep,)))
+            register_object(conn, GenomicObject(object_id, ObjectType.SNV, (rep, other_rep)))
             conn.execute(
                 "INSERT INTO ref_core.canonical_identity("
                 "identity_id, representation_id, object_id, object_type, profile_id, "
                 "canonical_key, canonical_bytes) VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                (uuid.uuid4(), rep.id, object_id, identity.object_type, identity.profile,
+                (uuid.uuid4(), other_rep.id, object_id, identity.object_type, identity.profile,
                  identity.key, b'{"deliberately":"different"}\\n'),
             )
             with self.assertRaises(CanonicalDigestCollision):
