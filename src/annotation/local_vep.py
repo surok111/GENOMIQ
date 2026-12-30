@@ -6,6 +6,7 @@ the same REST-compatible Artifact consumed by the shared projection layer.
 """
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,11 +33,11 @@ class LocalVepError(RuntimeError):
             self.diagnostics["timed_out"] = True
         for label, payload in (("stderr", stderr), ("stdout", stdout)):
             if payload:
-                self.diagnostics[f"{label}_sha256"] = __import__("hashlib").sha256(payload).hexdigest()
+                self.diagnostics[f"{label}_sha256"] = hashlib.sha256(payload).hexdigest()
                 self.diagnostics[f"{label}_bytes"] = len(payload)
                 excerpt = payload.decode("utf-8", "replace")
-                excerpt = re.sub(r"(?i)(?:[a-z]:[\\\\/]|/)[^\\s]+", "<path>", excerpt)
-                excerpt = "".join(ch for ch in excerpt if ch.isprintable() or ch in "\\r\\n\\t")
+                excerpt = re.sub(r"(?i)(?:[a-z]:\\|/)[^\s]+", "<path>", excerpt)
+                excerpt = "".join(ch for ch in excerpt if ch.isprintable() or ch in "\r\n\t")
                 self.diagnostics[f"{label}_excerpt"] = excerpt[-2048:]
 
 
@@ -213,7 +214,7 @@ def fetch(edit, config: Config) -> Artifact:
                 "max_output_bytes": config.max_output_bytes,
             },
             "process_exit_code": result.returncode,
-            "stderr_sha256": __import__("hashlib").sha256(result.stderr).hexdigest(),
+            "stderr_sha256": hashlib.sha256(result.stderr).hexdigest(),
             "stderr_bytes": len(result.stderr),
         },
     )
