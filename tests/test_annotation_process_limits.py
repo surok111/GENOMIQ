@@ -43,6 +43,7 @@ class LocalProcessLimitTest(unittest.TestCase):
             response = requests.Response()
             response.status_code = 200
             response._content = body
+            response._content_consumed = True
             response.headers.update(headers or {})
             return response
 
