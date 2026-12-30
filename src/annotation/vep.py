@@ -74,13 +74,19 @@ def _request(url):
                     time.sleep(2**attempt)
                     continue
                 if response.is_redirect:
+                    response.close()
                     raise Mismatch("unexpected_redirect")
                 if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
                     delay = response.headers.get("Retry-After", str(2**attempt))
                     if delay.isdigit() and int(delay) <= 10:
+                        response.close()
                         time.sleep(int(delay))
                         continue
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError:
+                    response.close()
+                    raise
                 return response
 
         def versions():
