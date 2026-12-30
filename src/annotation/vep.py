@@ -1,5 +1,5 @@
 """Opt-in human GRCh38 Ensembl VEP region connector. No user uploads."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import re
@@ -26,6 +26,10 @@ class Artifact:
     software: str
     retrieved_at: datetime
     raw: bytes
+    provider: str = "Ensembl"
+    dataset: str = "human/vep/region"
+    cache: str = "UNKNOWN"
+    provenance: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.release.strip() or not self.software.strip() or not self.url:
