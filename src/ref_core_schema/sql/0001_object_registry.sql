@@ -589,3 +589,37 @@ CREATE CONSTRAINT TRIGGER object_representation_payload_complete
     AFTER INSERT ON ref_core.object_representation
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION ref_core.validate_representation_payload();
+
+CREATE TRIGGER sequence_edit_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.sequence_edit_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER sv_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.sv_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER sv_breakend_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.sv_breakend
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER cnv_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.cnv_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER repeat_expansion_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.repeat_expansion_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER haplotype_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.haplotype_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER haplotype_component_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.haplotype_component
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER gene_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.gene_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER genomic_region_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.genomic_region_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER transcript_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.transcript_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER protein_representation_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.protein_representation
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
