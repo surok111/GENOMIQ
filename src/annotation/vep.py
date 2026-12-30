@@ -87,6 +87,10 @@ def project(edit, artifact):
     if len(rows) != 1:
         raise Mismatch("ambiguous_vep_rows")
     row = rows[0]
+    # The CLI JSON serializer may omit assembly_name; in local mode the
+    # assembly is bound by the explicit --assembly argument and pinned cache.
+    if artifact.provenance.get("execution_mode") == "LOCAL_OFFLINE" and "assembly_name" not in row:
+        row["assembly_name"] = "GRCh38"
     alt = edit.alt or "-"
     binding = dict(assembly_name="GRCh38", seq_region_name=edit.reference.contig.removeprefix("chr"),
                    strand=1, start=edit.start+1, end=edit.end, allele_string=f"{edit.ref or '-'}/{alt}")
