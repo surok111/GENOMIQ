@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -100,6 +101,24 @@ CREATE TABLE IF NOT EXISTS sync_runs (
     backup_id TEXT
 );
 
+CREATE TABLE IF NOT EXISTS gene_cache_revision (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL CHECK (source IN ('omim','clinvar','clinpgx')),
+    gene_symbol TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gene_cache_revision_lookup
+    ON gene_cache_revision(source, gene_symbol, id);
+CREATE TRIGGER IF NOT EXISTS gene_cache_revision_no_update
+BEFORE UPDATE ON gene_cache_revision BEGIN
+    SELECT RAISE(ABORT, 'cache revisions are immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS gene_cache_revision_no_delete
+BEFORE DELETE ON gene_cache_revision BEGIN
+    SELECT RAISE(ABORT, 'cache revisions are immutable');
+END;
+
 CREATE TABLE IF NOT EXISTS backup_meta (
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
@@ -109,6 +128,19 @@ CREATE TABLE IF NOT EXISTS backup_meta (
     sha256 TEXT
 );
 """
+
+
+_CACHE_TABLES = {
+    "omim": ("omim_entries",),
+    "clinvar": ("clinvar_variants", "clinvar_stats"),
+    "clinpgx": ("clinpgx_annotations", "clinpgx_labels"),
+}
+
+
+def _cache_content(payload: dict) -> dict:
+    """Retrieval timestamps are evidence, but refreshing alone is not a revision."""
+    return {table: [{k: v for k, v in row.items() if k != "fetched_at"} for row in rows]
+            for table, rows in payload.items()}
 
 
 def _now() -> str:
@@ -184,79 +216,113 @@ class GeneStore:
         )
         self.conn.commit()
 
+    def _cache_snapshot(self, source: str, symbol: str) -> dict:
+        snapshot = {}
+        for table in _CACHE_TABLES[source]:
+            rows = self.conn.execute(
+                f"SELECT * FROM {table} WHERE gene_symbol=? ORDER BY 1", (symbol,)
+            )
+            snapshot[table] = [dict(row) for row in rows]
+        return snapshot
+
+    @contextmanager
+    def _replace_cache(self, source: str, symbol: str):
+        """Serialize read/replace/history and roll them back together on any error."""
+        with self.conn:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN IMMEDIATE")
+            latest = self.conn.execute(
+                "SELECT payload FROM gene_cache_revision WHERE source=? AND gene_symbol=? "
+                "ORDER BY id DESC LIMIT 1", (source, symbol)
+            ).fetchone()
+            previous = json.loads(latest[0]) if latest else None
+            before = self._cache_snapshot(source, symbol)
+            yield
+            after = self._cache_snapshot(source, symbol)
+            for snapshot in (before, after):
+                if snapshot is before and previous is None and not any(before.values()):
+                    continue
+                if previous is not None and _cache_content(previous) == _cache_content(snapshot):
+                    continue
+                self.conn.execute(
+                    "INSERT INTO gene_cache_revision(source,gene_symbol,recorded_at,payload) VALUES (?,?,?,?)",
+                    (source, symbol, _now(), _dumps(snapshot)),
+                )
+                previous = snapshot
+
     def replace_omim(self, gene_symbol: str, entries: list[dict]) -> None:
-        self.conn.execute("DELETE FROM omim_entries WHERE gene_symbol=?", (gene_symbol,))
-        for e in entries:
-            self.conn.execute(
-                """
-                INSERT OR REPLACE INTO omim_entries
-                (mim_number, gene_symbol, title, prefix, phenotypes_json,
-                 allelic_variants_json, source, url, fetched_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(e["mim_number"]),
-                    gene_symbol,
-                    e.get("title"),
-                    e.get("prefix"),
-                    _dumps(e.get("phenotypes") or []),
-                    _dumps(e.get("allelic_variants") or []),
-                    e.get("source"),
-                    e.get("url"),
-                    _now(),
-                ),
-            )
-        if entries:
-            self.conn.execute(
-                "UPDATE genes SET omim_mim=? WHERE symbol=?",
-                (str(entries[0]["mim_number"]), gene_symbol),
-            )
-        self.conn.commit()
+        with self._replace_cache("omim", gene_symbol):
+            self.conn.execute("DELETE FROM omim_entries WHERE gene_symbol=?", (gene_symbol,))
+            for e in entries:
+                self.conn.execute(
+                    """
+                    INSERT INTO omim_entries
+                    (mim_number, gene_symbol, title, prefix, phenotypes_json,
+                     allelic_variants_json, source, url, fetched_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(e["mim_number"]),
+                        gene_symbol,
+                        e.get("title"),
+                        e.get("prefix"),
+                        _dumps(e.get("phenotypes") or []),
+                        _dumps(e.get("allelic_variants") or []),
+                        e.get("source"),
+                        e.get("url"),
+                        _now(),
+                    ),
+                )
+            if entries:
+                self.conn.execute(
+                    "UPDATE genes SET omim_mim=? WHERE symbol=?",
+                    (str(entries[0]["mim_number"]), gene_symbol),
+                )
 
     def replace_clinvar(self, gene_symbol: str, variants: list[dict], stats: dict) -> None:
-        self.conn.execute("DELETE FROM clinvar_variants WHERE gene_symbol=?", (gene_symbol,))
-        for v in variants:
+        with self._replace_cache("clinvar", gene_symbol):
+            self.conn.execute("DELETE FROM clinvar_variants WHERE gene_symbol=?", (gene_symbol,))
+            for v in variants:
+                self.conn.execute(
+                    """
+                    INSERT INTO clinvar_variants
+                    (variation_id, gene_symbol, title, classification, review_status,
+                     variation_type, rsid, conditions, url, fetched_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(v["variation_id"]),
+                        gene_symbol,
+                        v.get("title"),
+                        v.get("classification"),
+                        v.get("review_status"),
+                        v.get("variation_type"),
+                        v.get("rsid"),
+                        v.get("conditions"),
+                        v.get("url"),
+                        _now(),
+                    ),
+                )
             self.conn.execute(
                 """
-                INSERT OR REPLACE INTO clinvar_variants
-                (variation_id, gene_symbol, title, classification, review_status,
-                 variation_type, rsid, conditions, url, fetched_at)
+                INSERT OR REPLACE INTO clinvar_stats
+                (gene_symbol, total, pathogenic, likely_pathogenic, vus,
+                 likely_benign, benign, conflicting, other, fetched_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    str(v["variation_id"]),
                     gene_symbol,
-                    v.get("title"),
-                    v.get("classification"),
-                    v.get("review_status"),
-                    v.get("variation_type"),
-                    v.get("rsid"),
-                    v.get("conditions"),
-                    v.get("url"),
+                    stats.get("total", 0),
+                    stats.get("pathogenic", 0),
+                    stats.get("likely_pathogenic", 0),
+                    stats.get("vus", 0),
+                    stats.get("likely_benign", 0),
+                    stats.get("benign", 0),
+                    stats.get("conflicting", 0),
+                    stats.get("other", 0),
                     _now(),
                 ),
             )
-        self.conn.execute(
-            """
-            INSERT OR REPLACE INTO clinvar_stats
-            (gene_symbol, total, pathogenic, likely_pathogenic, vus,
-             likely_benign, benign, conflicting, other, fetched_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                gene_symbol,
-                stats.get("total", 0),
-                stats.get("pathogenic", 0),
-                stats.get("likely_pathogenic", 0),
-                stats.get("vus", 0),
-                stats.get("likely_benign", 0),
-                stats.get("benign", 0),
-                stats.get("conflicting", 0),
-                stats.get("other", 0),
-                _now(),
-            ),
-        )
-        self.conn.commit()
 
     def replace_clinpgx(
         self,
@@ -265,51 +331,51 @@ class GeneStore:
         annotations: list[dict],
         labels: list[dict],
     ) -> None:
-        self.conn.execute("DELETE FROM clinpgx_annotations WHERE gene_symbol=?", (gene_symbol,))
-        self.conn.execute("DELETE FROM clinpgx_labels WHERE gene_symbol=?", (gene_symbol,))
-        for a in annotations:
-            self.conn.execute(
-                """
-                INSERT OR REPLACE INTO clinpgx_annotations
-                (annotation_id, gene_symbol, level, variant, drugs, types,
-                 phenotypes, url, payload_json, fetched_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(a["annotation_id"]),
-                    gene_symbol,
-                    a.get("level"),
-                    a.get("variant"),
-                    a.get("drugs"),
-                    a.get("types"),
-                    a.get("phenotypes"),
-                    a.get("url"),
-                    _dumps(a.get("payload") or {}),
-                    _now(),
-                ),
-            )
-        for lab in labels:
-            self.conn.execute(
-                """
-                INSERT OR REPLACE INTO clinpgx_labels
-                (label_id, gene_symbol, source, name, url, fetched_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(lab["label_id"]),
-                    gene_symbol,
-                    lab.get("source"),
-                    lab.get("name"),
-                    lab.get("url"),
-                    _now(),
-                ),
-            )
-        if clinpgx_id:
-            self.conn.execute(
-                "UPDATE genes SET clinpgx_id=? WHERE symbol=?",
-                (clinpgx_id, gene_symbol),
-            )
-        self.conn.commit()
+        with self._replace_cache("clinpgx", gene_symbol):
+            self.conn.execute("DELETE FROM clinpgx_annotations WHERE gene_symbol=?", (gene_symbol,))
+            self.conn.execute("DELETE FROM clinpgx_labels WHERE gene_symbol=?", (gene_symbol,))
+            for a in annotations:
+                self.conn.execute(
+                    """
+                    INSERT INTO clinpgx_annotations
+                    (annotation_id, gene_symbol, level, variant, drugs, types,
+                     phenotypes, url, payload_json, fetched_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(a["annotation_id"]),
+                        gene_symbol,
+                        a.get("level"),
+                        a.get("variant"),
+                        a.get("drugs"),
+                        a.get("types"),
+                        a.get("phenotypes"),
+                        a.get("url"),
+                        _dumps(a.get("payload") or {}),
+                        _now(),
+                    ),
+                )
+            for lab in labels:
+                self.conn.execute(
+                    """
+                    INSERT INTO clinpgx_labels
+                    (label_id, gene_symbol, source, name, url, fetched_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(lab["label_id"]),
+                        gene_symbol,
+                        lab.get("source"),
+                        lab.get("name"),
+                        lab.get("url"),
+                        _now(),
+                    ),
+                )
+            if clinpgx_id:
+                self.conn.execute(
+                    "UPDATE genes SET clinpgx_id=? WHERE symbol=?",
+                    (clinpgx_id, gene_symbol),
+                )
 
     def start_sync_run(self, sources: Iterable[str], backup_id: str | None) -> int:
         cur = self.conn.execute(
