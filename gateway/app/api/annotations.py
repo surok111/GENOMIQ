@@ -59,6 +59,8 @@ def process(request_id, retry):
 
 def recover_pending():
     """Resume durable requests left pending or running by a previous Gateway process."""
+    if not wes_wgs_database_url():
+        return 0
     with connection() as conn:
         request_ids = service.recoverable(conn)
     recovered = 0
