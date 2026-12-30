@@ -183,6 +183,74 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
             with self.assertRaises(RegistryConflict):
                 register_object(conn, GenomicObject(object_id, ObjectType.SNV, (conflicting,), created_at=now))
 
+    def test_haplotype_registration_rolls_back_all_partial_writes(self):
+        from datetime import datetime, timezone
+        from genomic_domain import (
+            GenomicObject, HaplotypeRepresentation, ObjectRepresentation,
+            ObjectType, PhaseStatus,
+        )
+        from ref_core_schema.registry import RegistryConflict, register_object
+
+        object_id, representation_id = uuid.uuid4(), uuid.uuid4()
+        existing_component_id, missing_component_id = uuid.uuid4(), uuid.uuid4()
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            conn.execute(
+                "INSERT INTO ref_core.genomic_object(object_id, object_type) VALUES (%s, 'SNV')",
+                (existing_component_id,),
+            )
+            haplotype = GenomicObject(
+                object_id,
+                ObjectType.HAPLOTYPE,
+                (ObjectRepresentation(
+                    id=representation_id,
+                    object_id=object_id,
+                    representation_type="haplotype",
+                    schema_version="1",
+                    payload=HaplotypeRepresentation(
+                        (existing_component_id, missing_component_id),
+                        PhaseStatus.PHASED,
+                    ),
+                    valid_from=now,
+                    created_at=now,
+                ),),
+                created_at=now,
+            )
+
+            with self.assertRaisesRegex(RegistryConflict, "haplotype_component_not_registered"):
+                register_object(conn, haplotype)
+
+            self.assertEqual(
+                conn.execute(
+                    "SELECT count(*) FROM ref_core.genomic_object WHERE object_id = %s",
+                    (object_id,),
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT count(*) FROM ref_core.object_representation WHERE representation_id = %s",
+                    (representation_id,),
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT count(*) FROM ref_core.haplotype_representation WHERE representation_id = %s",
+                    (representation_id,),
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT count(*) FROM ref_core.haplotype_component WHERE representation_id = %s",
+                    (representation_id,),
+                ).fetchone()[0],
+                0,
+            )
+
     def test_incomplete_representation_is_rejected_at_commit(self):
         import psycopg
 
