@@ -42,3 +42,11 @@ CREATE INDEX external_cross_reference_lookup
     ON ref_core.external_cross_reference(source_namespace, supplied_identifier, source_release);
 CREATE INDEX external_cross_reference_object
     ON ref_core.external_cross_reference(object_id, source_namespace);
+
+-- Identity records and source mappings are historical evidence, not mutable state.
+CREATE TRIGGER canonical_identity_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.canonical_identity
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
+CREATE TRIGGER external_cross_reference_immutable
+    BEFORE UPDATE OR DELETE ON ref_core.external_cross_reference
+    FOR EACH ROW EXECUTE FUNCTION ref_core.reject_immutable_mutation();
