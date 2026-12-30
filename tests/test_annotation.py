@@ -22,7 +22,7 @@ from tests.postgres_isolation import database_identity, test_database_url
 from tests.test_wes_wgs_reference_resources import fixture_bytes, make_manifest
 from tests.test_wes_wgs_reference_manifest import approved
 from annotation.engine import annotate, compare_runs, history, query, saved_artifact
-from annotation.local_vep import LocalVepError
+from annotation.local_vep import Config, LocalVepError
 from annotation.__main__ import main
 from annotation.vep import Artifact, region_url
 from wes_wgs_ingest.edit import GenomicEdit
@@ -158,9 +158,10 @@ class AnnotationTest(unittest.TestCase):
         self.assertEqual(annotate(self.conn, self.outcome, self.reader, artifact=restored), run)
 
     def test_local_vep_failure_is_recorded_with_requested_provenance(self):
-        config = type("LocalConfig", (), {
-            "species": "homo_sapiens", "assembly": "GRCh38", "cache_release": "116",
-        })()
+        config = Config(
+            executable="vep", cache_dir=Path("/cache"), cache_release="116",
+            fasta_path=Path("/reference.fa"),
+        )
         with patch("annotation.engine.local_vep.fetch",
                    side_effect=LocalVepError("vep_timeout")):
             run = annotate(self.conn, self.outcome, self.reader, local_config=config)
