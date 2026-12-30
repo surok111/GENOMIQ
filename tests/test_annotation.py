@@ -263,6 +263,7 @@ class AnnotationTest(unittest.TestCase):
             r = requests.Response()
             r.status_code = code
             r._content = data
+            r._content_consumed = True
             r.headers["Retry-After"] = "0"
             return r
         versions = [reply(b'{"releases":[116]}'), reply(b'{"release":116}')]
