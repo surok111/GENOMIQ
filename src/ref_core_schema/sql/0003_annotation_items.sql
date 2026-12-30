@@ -32,7 +32,7 @@ CREATE TABLE ref_core.annotation_item (
     CHECK (reason_code IS NULL OR btrim(reason_code) <> ''),
     CHECK (value_state <> 'ZERO' OR (
         value_payload ? 'number'
-        AND value_payload->>'number' ~ '^-?([0-9]+)(\\.[0-9]+)?$'
+        AND value_payload->>'number' ~ '^-?([0-9]+)(\.[0-9]+)?$'
         AND (value_payload->>'number')::numeric = 0
     ))
 );
