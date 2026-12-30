@@ -151,6 +151,37 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 ) VALUES (%s, 'NC_000001.11', 0, 10, 2.0)
             """, (cnv_representation_id,))
 
+    def test_registry_write_is_transactional_and_idempotent(self):
+        from datetime import datetime, timezone
+        from genomic_domain import GenomicObject, ObjectRepresentation, ObjectType, ReferenceContext, SequenceEdit, SNVRepresentation
+        from ref_core_schema.registry import RegistryConflict, get_object, register_object
+
+        object_id, representation_id = uuid.uuid4(), uuid.uuid4()
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        reference = ReferenceContext(sequence_accession="NC_000001.11", sequence_version="11")
+        rep = ObjectRepresentation(
+            id=representation_id, object_id=object_id, representation_type="sequence_edit",
+            schema_version="1", payload=SNVRepresentation(SequenceEdit("NC_000001.11", 10, "A", "G", "11")),
+            reference_context=reference, valid_from=now, created_at=now,
+        )
+        obj = GenomicObject(object_id, ObjectType.SNV, (rep,), created_at=now)
+        import psycopg
+
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            register_object(conn, obj)
+            register_object(conn, obj)
+            stored = get_object(conn, object_id)
+            self.assertEqual(stored["object_type"], "SNV")
+            self.assertEqual(len(stored["representations"]), 1)
+            conflicting = ObjectRepresentation(
+                id=representation_id, object_id=object_id, representation_type="sequence_edit",
+                schema_version="1", payload=SNVRepresentation(SequenceEdit("NC_000001.11", 10, "A", "T", "11")),
+                reference_context=reference, valid_from=now, created_at=now,
+            )
+            with self.assertRaises(RegistryConflict):
+                register_object(conn, GenomicObject(object_id, ObjectType.SNV, (conflicting,), created_at=now))
+
     def test_relationship_rule_rejects_invalid_direction(self):
         import psycopg
 
