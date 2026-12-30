@@ -105,7 +105,7 @@ class Local:
             raise Mismatch("install_vep_or_set_GENOMIQ_VEP")
         binary = str(Path(binary).resolve())
         help_text = self._invoke([binary, "--help"])[0].stdout.decode(errors="replace")
-        version = re.search(r"(?im)^\\s*(?:ensembl[-_]vep|vep)\\s*:\\s*(\\d+(?:\\.[\\w.-]+)?)", help_text)
+        version = re.search(r"(?im)^\s*(?:ensembl[-_]vep|vep)\s*:\s*(\d+(?:\.[\w.-]+)?)", help_text)
         if not version:
             raise Mismatch("unknown_vep_version")
         software = version[1]
@@ -116,8 +116,8 @@ class Local:
             raise Mismatch("missing_compatible_cache_info")
         fields = {}
         for line in info.read_text(encoding="utf-8").splitlines():
-            if "\\t" in line and not line.startswith("#"):
-                key, value = line.split("\\t", 1)
+            if "\t" in line and not line.startswith("#"):
+                key, value = line.split("\t", 1)
                 if key in fields:
                     raise Mismatch("duplicate_cache_metadata")
                 fields[key] = value.strip()
@@ -165,14 +165,14 @@ class Local:
         first = min(edit.start + 1, edit.reference.length)
         remaining = set(range(first, max(first, edit.end) + 1))
         for path in directory.glob("*-*.gz"):
-            span = re.fullmatch(r"(\\d+)-(\\d+)\\.gz", path.name)
+            span = re.fullmatch(r"(\d+)-(\d+)\.gz", path.name)
             if not span:
                 continue
             covered = {pos for pos in remaining if int(span[1]) <= pos <= int(span[2])}
             if not covered:
                 continue
             with path.open("rb") as stream:
-                if stream.read(2) != b"\\x1f\\x8b":
+                if stream.read(2) != b"\x1f\x8b":
                     raise Mismatch("invalid_cache_chunk")
             chunks[path.name] = file_sha256(path)
             remaining -= covered
@@ -183,7 +183,7 @@ class Local:
                 "--cache_version", meta["cache"], "--species", meta["species"], "--assembly", meta["assembly"],
                 "--fasta", meta["fasta"], "--format", "ensembl", "--json", "--mane", "--symbol",
                 "--no_stats", "--output_file", "STDOUT"]
-        line = f"{chrom} {edit.start+1} {edit.end} {edit.ref or '-'}/{edit.alt or '-'} 1\\n".encode()
+        line = f"{chrom} {edit.start+1} {edit.end} {edit.ref or '-'}/{edit.alt or '-'} 1\n".encode()
         try:
             result, elapsed = self._invoke(args, line)
         except ExecutionError as exc:
