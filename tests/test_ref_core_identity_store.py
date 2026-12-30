@@ -206,5 +206,32 @@ class CanonicalIdentityPersistenceTest(unittest.TestCase):
                 )
 
 
+    def test_identity_and_cross_reference_records_are_append_only(self):
+        import psycopg
+
+        object_id = uuid.uuid4()
+        rep = self._representation(object_id)
+        identity = canonical_identity(rep)
+        reference = ExternalCrossReference(
+            uuid.uuid4(), object_id, "dbSNP", "rs-immutable", "rs-immutable",
+            "release-1", "CONFIRMED",
+        )
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            register_object(conn, GenomicObject(object_id, ObjectType.SNV, (rep,)))
+            identity_id = persist_canonical_identity(conn, rep, identity)
+            add_external_cross_reference(conn, reference)
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                conn.execute(
+                    "UPDATE ref_core.canonical_identity SET canonical_key = canonical_key "
+                    "WHERE identity_id = %s", (identity_id,),
+                )
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                conn.execute(
+                    "DELETE FROM ref_core.external_cross_reference WHERE cross_reference_id = %s",
+                    (reference.cross_reference_id,),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
