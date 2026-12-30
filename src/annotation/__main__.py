@@ -66,7 +66,7 @@ def main(argv=None):
     local.add_argument("--vep-executable", default="vep")
     local.add_argument("--cache-dir", required=True, type=Path)
     local.add_argument("--cache-release", required=True, type=int)
-    local.add_argument("--timeout-seconds", type=int, default=180)
+    local.add_argument("--timeout-seconds", type=int, default=900)
 
     replay = commands.add_parser("replay", help="reuse stored response with installed engine")
     replay.add_argument("run_id")
