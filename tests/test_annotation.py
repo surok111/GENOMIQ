@@ -225,3 +225,16 @@ class AnnotationTest(unittest.TestCase):
         self.assertEqual(partial["status"], "PARTIAL")
         self.assertEqual(partial["output"]["transcript_state"], "UNKNOWN")
         self.assertEqual(partial["output"]["population_state"], "UNKNOWN")
+
+
+    def test_null_optional_transcript_fields_are_not_projected_as_values(self):
+        payload = json.loads(self.artifact.raw)
+        transcript = payload[0]["transcript_consequences"][0]
+        for field in ("gene_symbol", "hgnc_id", "biotype", "mane_select", "amino_acids"):
+            transcript[field] = None
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        projected = result["output"]["transcripts"][0]
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(projected["mane_state"], "UNKNOWN")
+        for field in ("gene_symbol", "hgnc_id", "biotype", "mane_select", "amino_acids"):
+            self.assertNotIn(field, projected)
