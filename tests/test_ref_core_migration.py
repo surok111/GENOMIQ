@@ -70,7 +70,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 "sv_breakend", "cnv_representation", "repeat_expansion_representation",
                 "haplotype_representation", "haplotype_component", "gene_representation",
                 "genomic_region_representation", "transcript_representation",
-                "protein_representation",
+                "protein_representation", "canonical_identity", "external_cross_reference",
             }.issubset(tables))
 
     def test_type_specific_foreign_key_rejects_mismatched_payload(self):
