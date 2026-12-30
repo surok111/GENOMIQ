@@ -143,7 +143,7 @@ class CanonicalIdentityPersistenceTest(unittest.TestCase):
                 "identity_id, representation_id, object_id, object_type, profile_id, "
                 "canonical_key, canonical_bytes) VALUES (%s,%s,%s,%s,%s,%s,%s)",
                 (uuid.uuid4(), other_rep.id, object_id, identity.object_type, identity.profile,
-                 identity.key, b'{"deliberately":"different"}\n'),
+                 identity.key, b'{"deliberately":"different"}\\n'),
             )
             with self.assertRaises(CanonicalDigestCollision):
                 lookup_canonical_identity(conn, identity)
@@ -205,7 +205,6 @@ class CanonicalIdentityPersistenceTest(unittest.TestCase):
                     (rep.id,),
                 )
 
-
     def test_identity_and_cross_reference_records_are_append_only(self):
         import psycopg
 
@@ -221,16 +220,16 @@ class CanonicalIdentityPersistenceTest(unittest.TestCase):
             register_object(conn, GenomicObject(object_id, ObjectType.SNV, (rep,)))
             identity_id = persist_canonical_identity(conn, rep, identity)
             add_external_cross_reference(conn, reference)
-            # Each expected database error needs its own savepoint: PostgreSQL
-            # marks the current transaction failed after a statement error.
-            with conn.transaction():
-                with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+            # Let the transaction manager observe each database error so it
+            # rolls back to the savepoint before assertRaises handles it.
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                with conn.transaction():
                     conn.execute(
                         "UPDATE ref_core.canonical_identity SET canonical_key = canonical_key "
                         "WHERE identity_id = %s", (identity_id,),
                     )
-            with conn.transaction():
-                with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                with conn.transaction():
                     conn.execute(
                         "DELETE FROM ref_core.external_cross_reference WHERE cross_reference_id = %s",
                         (reference.cross_reference_id,),
