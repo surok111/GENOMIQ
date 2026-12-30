@@ -188,14 +188,18 @@ This table is intentionally conservative. “Existing” means a related impleme
 - **Normalization Engine:** existing small-variant behavior remains unchanged. Integration is through an adapter and regression fixtures, not a silent rewrite.
 - **Source rights:** source identifiers and payloads remain subject to dataset/release rights; this domain contract grants no copying or redistribution rights.
 
-## 10. Open decisions before implementation
+## 10. M1 decisions (resolved for schema version 1)
 
-1. Confirm the exact accepted nucleotide and amino-acid alphabets for each representation version.
-2. Confirm whether MNV permits unequal-length replacement or whether unequal-length edits are always SMALL_INDEL.
-3. Finalize SV event vocabulary and breakend cardinality against required input formats.
-4. Decide how unresolved/partial haplotypes are represented without inventing phase.
-5. Define relationship cycle policy per predicate.
-6. Validate the capability table against actual code and tests before marking any additional engine operation supported.
+The following decisions are normative for the first implementation. Any later change requires a new representation schema version and migration/compatibility review.
+
+1. **Sequence alphabet:** nucleotide edit and repeat-motif fields accept uppercase `A`, `C`, `G`, `T`, `N` only in schema v1. Lowercase is rejected rather than silently normalized. Protein sequence payloads are not introduced in v1; protein objects retain accession/version and parent references.
+2. **MNV boundary:** MNV is a contiguous replacement with two non-empty, unequal-to-each-other sequences of equal length and at least two bases. Any length-changing replacement is SMALL_INDEL. Decomposition into multiple objects is explicit and never implicit.
+3. **SV vocabulary/cardinality:** `DELETION`, `DUPLICATION`, `INVERSION`, and `TRANSLOCATION` require two breakends when represented by breakends; `INSERTION` permits one or two; `BREAKEND` requires one; `OTHER` permits one or more. An interval-only representation is permitted where the event can be represented by a bounded interval. Multi-sequence events use assembly-level reference context (sequence accession omitted) or an explicitly versioned sequence digest; a single sequence accession must not be used to imply both sides of a translocation.
+4. **Haplotype uncertainty:** component membership is retained as explicit GENOMIQ object references. `PHASED`, `PARTIALLY_PHASED`, `UNPHASED`, and `UNKNOWN` are distinct states. Component order is authoritative only for a representation whose source/method explicitly establishes order; no phase or order is inferred from tuple position. Sample-specific phase observations remain outside object identity.
+5. **Relationship semantics:** `TRANSCRIPT_OF` is the only transcript-to-gene predicate. Haplotype components use `PART_OF`. `MEMBER_OF` is reserved and rejects all pairs until a typed collection/group object is introduced. `PART_OF`, `LOCATED_IN`, `TRANSCRIPT_OF`, `PROTEIN_PRODUCT_OF`, and `COMPONENT_OF` are acyclic independently by predicate; `OVERLAPS` is symmetric/query-derived and is not cycle-checked. Inverse edges are derived, not duplicated.
+6. **Reference validation:** coordinate-bearing payloads require reference context. Where a single sequence accession is supplied, it must match the payload sequence accession; sequence versions must match where both sides provide one. Multi-sequence structural events require assembly-level context or a digest and retain each breakend's sequence accession.
+7. **Numeric values:** copy number is a finite, non-negative numeric value when present. `NaN`, positive/negative infinity, booleans and negative values are invalid.
+8. **Capability claims:** the capability map is conservative and describes current operation support, not mere object representability. Any `SUPPORTED` entry must be backed by an existing tested operation; MNV remains model-only until exact normalization/projection support is demonstrated.
 
 ## 11. Acceptance checklist for TIM-66
 
