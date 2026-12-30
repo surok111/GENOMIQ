@@ -9,7 +9,7 @@ import requests
 
 ROOT = "https://rest.ensembl.org"
 ADAPTER = "ensembl-vep-region/2"
-RIGHTS = {
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024\n\nRIGHTS = {
     "terms": "https://www.ensembl.org/info/about/legal/disclaimer.html",
     "attribution": "Ensembl / EMBL-EBI; check third-party attribution separately",
     "commercial_use": "UNKNOWN", "redistribution": "UNKNOWN", "share_alike": "UNKNOWN",
