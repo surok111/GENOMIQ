@@ -1,5 +1,5 @@
 """Opt-in human GRCh38 Ensembl VEP region connector. No user uploads."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import re
@@ -26,10 +26,22 @@ class Artifact:
     software: str
     retrieved_at: datetime
     raw: bytes
+    provider: str = "Ensembl"
+    dataset: str = "human/vep/region"
+    cache: str = "UNKNOWN"
+    provenance: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        if not self.release.strip() or not self.software.strip() or not self.url:
+        if (not isinstance(self.provider, str) or not self.provider.strip()
+                or not isinstance(self.dataset, str) or not self.dataset.strip()
+                or not isinstance(self.release, str) or not self.release.strip()
+                or not isinstance(self.software, str) or not self.software.strip()
+                or not isinstance(self.url, str) or not self.url):
             raise ValueError("versioned artifact metadata required")
+        if (not isinstance(self.provenance, dict)
+                or bool({"provider", "dataset", "url", "release", "software", "cache", "sha256"}
+                        & self.provenance.keys())):
+            raise ValueError("artifact provenance contains invalid or reserved fields")
         if self.retrieved_at.utcoffset() is None or not isinstance(self.raw, bytes):
             raise ValueError("expected timestamp with timezone and raw bytes")
 
@@ -77,12 +89,23 @@ def _records(items):
 
 def project(edit, artifact):
     """Only exact forward-strand allele matches contribute evidence."""
-    rows = json.loads(artifact.raw)
+    local = artifact.provenance.get("execution_mode") == "LOCAL_OFFLINE"
+    try:
+        payload = json.loads(artifact.raw)
+    except json.JSONDecodeError:
+        if not local:
+            raise
+        payload = [json.loads(line) for line in artifact.raw.splitlines() if line.strip()]
+    rows = [payload] if local and isinstance(payload, dict) else payload
     if not isinstance(rows, list) or not rows or not all(isinstance(item, dict) for item in rows):
         raise ValueError("expected a non-empty VEP response list")
     if len(rows) != 1:
         raise Mismatch("ambiguous_vep_rows")
     row = rows[0]
+    # The CLI JSON serializer may omit assembly_name; in local mode the
+    # assembly is bound by the explicit --assembly argument and pinned cache.
+    if artifact.provenance.get("execution_mode") == "LOCAL_OFFLINE" and "assembly_name" not in row:
+        row["assembly_name"] = "GRCh38"
     alt = edit.alt or "-"
     binding = dict(assembly_name="GRCh38", seq_region_name=edit.reference.contig.removeprefix("chr"),
                    strand=1, start=edit.start+1, end=edit.end, allele_string=f"{edit.ref or '-'}/{alt}")

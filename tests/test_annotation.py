@@ -21,7 +21,8 @@ from psycopg import sql
 from tests.postgres_isolation import database_identity, test_database_url
 from tests.test_wes_wgs_reference_resources import fixture_bytes, make_manifest
 from tests.test_wes_wgs_reference_manifest import approved
-from annotation.engine import annotate, compare_runs, history, query
+from annotation.engine import annotate, compare_runs, history, query, saved_artifact
+from annotation.local_vep import Config, LocalVepError
 from annotation.__main__ import main
 from annotation.vep import Artifact, region_url
 from wes_wgs_ingest.edit import GenomicEdit
@@ -120,6 +121,59 @@ class AnnotationTest(unittest.TestCase):
                                            (run["run_id"],)).fetchone()[0], 2)
         with self.assertRaises(KeyError):
             query(self.conn, "missing")
+
+    def test_local_vep_provenance_is_immutable_and_replayable(self):
+        local_artifact = replace(
+            self.artifact,
+            release="116",
+            software="ensembl-vep/116.0",
+            dataset="human/vep/region/local-cache",
+            cache="116",
+            provenance={
+                "execution_mode": "LOCAL_OFFLINE",
+                "species": "homo_sapiens",
+                "assembly": "GRCh38",
+                "cache_release": "116",
+                "software_release": "116.0",
+                "adapter": "ensembl-vep-local-cache/1",
+                "parameters": {"offline": True, "cache_release": "116"},
+            },
+        )
+        remote_run = self.run_one(self.artifact)
+        run = annotate(self.conn, self.outcome, self.reader, artifact=local_artifact)
+        comparison = compare_runs(self.conn, remote_run["run_id"], run["run_id"])
+        self.assertTrue(comparison["same_semantic_object"])
+        self.assertFalse(comparison["same_provenance"])
+        self.assertTrue(comparison["results_identical"])
+        self.assertEqual(comparison["result_changes"]["output_paths"], [])
+        self.assertEqual(comparison["result_changes"]["assertion_paths"], [])
+        self.assertEqual(run["manifest"]["adapter"], "ensembl-vep-local-cache/1")
+        self.assertEqual(run["manifest"]["parameters"], {"offline": True, "cache_release": "116"})
+        self.assertEqual(run["manifest"]["source"]["execution_mode"], "LOCAL_OFFLINE")
+        self.assertEqual(run["manifest"]["source"]["cache_release"], "116")
+
+        restored = saved_artifact(self.conn, run)
+        self.assertEqual(restored.raw, local_artifact.raw)
+        self.assertEqual(restored.provenance, local_artifact.provenance)
+        self.assertEqual(annotate(self.conn, self.outcome, self.reader, artifact=restored), run)
+
+    def test_local_vep_failure_is_recorded_with_requested_provenance(self):
+        config = Config(
+            executable="vep", cache_dir=Path("/cache"), cache_release="116",
+            fasta_path=Path("/reference.fa"),
+        )
+        with patch("annotation.engine.local_vep.fetch",
+                   side_effect=LocalVepError("vep_nonzero_exit", exit_code=2, stderr=b"bad cache")):
+            run = annotate(self.conn, self.outcome, self.reader, local_config=config)
+        self.assertEqual(run["status"], "FAILED")
+        self.assertEqual(run["output"]["reason"], "vep_nonzero_exit")
+        self.assertEqual(run["output"]["exit_code"], 2)
+        self.assertEqual(run["output"]["stderr_excerpt"], "bad cache")
+        self.assertEqual(run["manifest"]["requested_execution_mode"], "LOCAL_OFFLINE")
+        self.assertEqual(run["manifest"]["requested_cache_release"], "116")
+        self.assertEqual(run["manifest"]["adapter"], "ensembl-vep-local-cache/1")
+        self.assertEqual(run["manifest"]["parameters"]["offline"], True)
+        self.assertIsNone(run["artifact_id"])
 
     def test_history_and_idempotency(self):
         first = self.run_one(self.artifact)
