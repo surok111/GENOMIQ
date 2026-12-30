@@ -46,7 +46,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
         import psycopg
 
         with psycopg.connect(self.url) as conn:
-            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items", "0004_ingestion_staging", "0005_assertions_evidence"])
+            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items", "0004_ingestion_staging", "0005_assertions_evidence", "0006_releases_and_run_manifests"])
             self.assertEqual(upgrade(conn), [])
             self.assertEqual(status(conn)["head"], head_version())
             types = {
@@ -71,7 +71,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 "haplotype_representation", "haplotype_component", "gene_representation",
                 "genomic_region_representation", "transcript_representation",
                 "protein_representation", "canonical_identity", "external_cross_reference", "annotation_item",
-                "ingestion_run", "staged_artifact", "staged_source_record", "source_context", "assertion", "evidence", "assertion_evidence", "assertion_relation",
+                "ingestion_run", "staged_artifact", "staged_source_record", "source_context", "assertion", "evidence", "assertion_evidence", "assertion_relation", "reference_release", "reference_release_member", "reference_release_validation", "run_manifest", "run_input", "run_output", "run_status_event",
             }.issubset(tables))
 
     def test_type_specific_foreign_key_rejects_mismatched_payload(self):
@@ -379,6 +379,53 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 with conn.transaction():
                     conn.execute("UPDATE ref_core.assertion SET created_by='changed' WHERE assertion_id=%s",(assertion.assertion_id,))
             self.assertEqual(len(__import__("ref_core_schema.assertion_store",fromlist=["list_assertions_for_object"]).list_assertions_for_object(conn,object_id)),1)
+
+    def test_release_publication_and_run_history_are_immutable_and_queryable(self):
+        import psycopg
+        from datetime import datetime, timezone
+        from ref_core_schema.release_domain import ReferenceRelease, ReleaseMember, ReleaseStatus, RunManifest, RunInput, RunOutput, RunStatus
+        from ref_core_schema.release_store import (
+            create_reference_release, add_release_member, record_release_validation,
+            transition_reference_release, create_run_manifest, add_run_input,
+            add_run_output, transition_run, get_reference_release, get_run, compare_runs,
+        )
+        now=datetime(2026,12,31,tzinfo=timezone.utc)
+        release=ReferenceRelease("human-reference","v1","research","test",created_at=now)
+        member=ReleaseMember("ARTIFACT",uuid.uuid4(),"a"*64,12,uuid.uuid4(),"rights-v1","VERIFIED",1)
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            create_reference_release(conn,release)
+            add_release_member(conn,release.release_id,member)
+            transition_reference_release(conn,release.release_id,ReleaseStatus.VALIDATING)
+            record_release_validation(conn,release.release_id,ruleset_version="release-check-v1",outcome="PASSED",report={"checks":1},validated_by="test",validated_at=now)
+            transition_reference_release(conn,release.release_id,ReleaseStatus.VALIDATED)
+            transition_reference_release(conn,release.release_id,ReleaseStatus.PUBLISHED)
+            self.assertEqual(get_reference_release(conn,release.release_id)["release"]["status"],"PUBLISHED")
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                with conn.transaction():
+                    conn.execute("UPDATE ref_core.reference_release_member SET rights_status='REVOKED' WHERE member_id=%s",(member.member_id,))
+            run=RunManifest("ANNOTATE","genomiq","1.0","b"*64,{"profile":"research"},"test",reference_release_id=release.release_id,created_at=now)
+            create_run_manifest(conn,run)
+            input_item=RunInput("OBJECT",uuid.uuid4(),"c"*64,1)
+            output_item=RunOutput("ANNOTATION",uuid.uuid4(),"d"*64,1)
+            add_run_input(conn,run.run_id,input_item)
+            transition_run(conn,run.run_id,RunStatus.VALIDATING)
+            transition_run(conn,run.run_id,RunStatus.READY)
+            transition_run(conn,run.run_id,RunStatus.RUNNING)
+            add_run_output(conn,run.run_id,output_item)
+            transition_run(conn,run.run_id,RunStatus.SUCCEEDED)
+            stored=get_run(conn,run.run_id)
+            self.assertEqual(stored["manifest"]["status"],"SUCCEEDED")
+            self.assertEqual(len(stored["inputs"]),1)
+            self.assertEqual(len(stored["outputs"]),1)
+            self.assertEqual(len(stored["events"]),4)
+            self.assertEqual(compare_runs(conn,run.run_id,run.run_id)["status"],"EXACT_MATCH")
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                with conn.transaction():
+                    conn.execute("UPDATE ref_core.run_manifest SET status='FAILED' WHERE run_id=%s",(run.run_id,))
+            with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
+                with conn.transaction():
+                    conn.execute("INSERT INTO ref_core.run_output(output_record_id,run_id,output_kind,output_ref_id,content_sha256,ordinal) VALUES (%s,%s,'ANNOTATION',%s,%s,2)",(uuid.uuid4(),run.run_id,uuid.uuid4(),"e"*64))
 
 
 if __name__ == "__main__":
