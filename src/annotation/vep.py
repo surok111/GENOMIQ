@@ -96,6 +96,7 @@ def _request(url):
         response = get(url)
         length = response.headers.get("Content-Length")
         if length and length.isdigit() and int(length) > MAX_RESPONSE_BYTES:
+            response.close()
             raise Mismatch("provider_response_too_large")
         try:
             if response.raw is None:
