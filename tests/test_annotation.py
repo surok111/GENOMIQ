@@ -142,7 +142,7 @@ class AnnotationTest(unittest.TestCase):
         self.assertEqual(manifest["parameters"], {"mane": True})
         self.assertEqual(manifest["reference"]["release_id"], "tiny-release")
         self.assertEqual(manifest["reference"]["assembly"], "GRCh38")
-        self.assertEqual(manifest["reference"]["contig"], "chr1")
+        self.assertEqual(manifest["reference"]["contig"], self.ctx.contig)
         self.assertEqual(manifest["reference"]["manifest_sha256"], self.ctx.manifest_sha256)
         self.assertEqual(manifest["source"]["release"], "fixture.1")
         self.assertEqual(manifest["source"]["software"], "fixture")
