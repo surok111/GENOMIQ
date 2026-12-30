@@ -178,6 +178,8 @@ def fetch(edit, config: Config) -> Artifact:
                 "cache": True, "offline": True, "format": "region",
                 "output": "json", "species": config.species,
                 "assembly": config.assembly, "cache_release": config.cache_release,
+                "timeout_seconds": config.timeout_seconds,
+                "max_output_bytes": config.max_output_bytes,
             },
         },
     )
