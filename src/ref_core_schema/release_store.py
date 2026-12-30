@@ -87,10 +87,10 @@ def compare_runs(conn,left_run_id:UUID,right_run_id:UUID)->dict:
  left=get_run(conn,left_run_id);right=get_run(conn,right_run_id)
  if left is None or right is None: raise KeyError("run_not_found")
  a,b=left["manifest"],right["manifest"]
- def signatures(run,key,id_key):
-  return tuple((x[key],str(x[id_key]),x["content_sha256"]) for x in run[key])
- input_equal=signatures(left,"inputs","input_id")==signatures(right,"inputs","input_id")
- output_equal=signatures(left,"outputs","output_id")==signatures(right,"outputs","output_id")
+ def signatures(run,collection_key,kind_key,id_key):
+  return tuple((x[kind_key],str(x[id_key]),x["content_sha256"]) for x in run[collection_key])
+ input_equal=signatures(left,"inputs","input_kind","input_id")==signatures(right,"inputs","input_kind","input_id")
+ output_equal=signatures(left,"outputs","output_kind","output_id")==signatures(right,"outputs","output_kind","output_id")
  comparable=(a["schema_version"]==b["schema_version"]) and a["integrity_valid"] and b["integrity_valid"]
  engine_equal=(a["engine_name"],a["engine_version"],a["build_digest"])==(b["engine_name"],b["engine_version"],b["build_digest"])
  parameters_equal=a["parameters"]==b["parameters"]
