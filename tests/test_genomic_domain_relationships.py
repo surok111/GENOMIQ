@@ -43,32 +43,32 @@ class RelationshipGraphTest(unittest.TestCase):
         left, right = gene(), gene()
         rel = ObjectRelationship(
             uuid4(), left.id, RelationshipType.MEMBER_OF, right.id,
-            ObjectType.HAPLOTYPE, ObjectType.GENE, NOW,
+            ObjectType.GENE, ObjectType.HAPLOTYPE, NOW,
         )
         with self.assertRaisesRegex(DomainValidationError, "relationship_endpoint_type_mismatch"):
             validate_relationship_graph([left, right], [rel])
 
     def test_acyclic_predicates_reject_cycles(self):
-        left, right = gene(), gene()
-        # MEMBER_OF is deliberately directional: haplotype -> gene. Build
-        # the cycle with LOCATED_IN using two region-like nodes instead.
-        from genomic_domain import GenomicInterval, GenomicRegionRepresentation, ReferenceContext
-        from genomic_domain import ObjectRepresentation
-
+        from genomic_domain import (
+            BreakendOrientation, ReferenceContext, SVBreakend, SVEventType,
+            SVRepresentation, ObjectRepresentation,
+        )
         ref = ReferenceContext(sequence_accession="NC_000001.11")
 
-        def region():
+        def structural_variant():
             oid = uuid4()
-            rep = ObjectRepresentation(
-                uuid4(), oid, "region", "1",
-                GenomicRegionRepresentation(GenomicInterval("NC_000001.11", 1, 5)),
-                ref, NOW, None, NOW,
+            payload = SVRepresentation(
+                SVEventType.OTHER,
+                (SVBreakend("NC_000001.11", 1, BreakendOrientation.UNKNOWN),),
             )
-            return GenomicObject(oid, ObjectType.GENOMIC_REGION, (rep,), created_at=NOW)
+            rep = ObjectRepresentation(
+                uuid4(), oid, "sv", "1", payload, ref, NOW, None, NOW,
+            )
+            return GenomicObject(oid, ObjectType.SV, (rep,), created_at=NOW)
 
-        a, b = region(), region()
-        first = self.relation(a, b, RelationshipType.LOCATED_IN)
-        second = self.relation(b, a, RelationshipType.LOCATED_IN)
+        a, b = structural_variant(), structural_variant()
+        first = self.relation(a, b, RelationshipType.COMPONENT_OF)
+        second = self.relation(b, a, RelationshipType.COMPONENT_OF)
         with self.assertRaisesRegex(DomainValidationError, "relationship_cycle"):
             validate_relationship_graph([a, b], [first, second])
 
