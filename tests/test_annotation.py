@@ -214,7 +214,10 @@ class AnnotationTest(unittest.TestCase):
         self.assertEqual(result["status"], "COMPLETED")
         self.assertEqual(result["output"]["population_state"], "UNKNOWN")
         self.assertEqual(result["output"]["observations"], [])
-        self.assertEqual(result["assertions"], [])
+        self.assertEqual(
+            [item["claim"] for item in result["assertions"]],
+            [{"source_somatic_flag": 1}, {"source_somatic_flag": 0}],
+        )
 
         payload[0]["transcript_consequences"] = None
         payload[0]["colocated_variants"] = None
