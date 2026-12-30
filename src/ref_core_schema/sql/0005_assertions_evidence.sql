@@ -2,7 +2,8 @@
 CREATE TABLE ref_core.source_context (
  context_id uuid PRIMARY KEY,
  ingestion_run_id uuid NOT NULL REFERENCES ref_core.ingestion_run(run_id) ON DELETE RESTRICT,
- artifact_id uuid NOT NULL,\n staged_record_id uuid NOT NULL REFERENCES ref_core.staged_source_record(record_id) ON DELETE RESTRICT,
+ artifact_id uuid NOT NULL,
+ staged_record_id uuid NOT NULL REFERENCES ref_core.staged_source_record(record_id) ON DELETE RESTRICT,
  rights_assessment_id uuid NOT NULL,
  rights_policy_version text NOT NULL CHECK(btrim(rights_policy_version)<>''),
  provider text NOT NULL CHECK(btrim(provider)<>''),
@@ -19,7 +20,8 @@ CREATE TABLE ref_core.source_context (
  reference_context jsonb CHECK(reference_context IS NULL OR jsonb_typeof(reference_context)='object'),
  rights_status text NOT NULL CHECK(btrim(rights_status)<>''),
  captured_at timestamptz NOT NULL,
- created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ FOREIGN KEY(artifact_id,ingestion_run_id) REFERENCES ref_core.staged_artifact(artifact_id,run_id) ON DELETE RESTRICT
 );
 CREATE INDEX source_context_run_history ON ref_core.source_context(ingestion_run_id,captured_at);
 CREATE INDEX source_context_source_lookup ON ref_core.source_context(source_namespace,source_identifier,dataset_release);
