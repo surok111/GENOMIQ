@@ -2,9 +2,9 @@
 
 Integration tests call ``test_database_url`` or ``connect_test_database``.
 Both read ``TEST_DATABASE_URL`` from the process environment or from that
-single key in ``.env``. They do not read ``DATABASE_URL`` and they do not
-call ``load_dotenv``. A test URL with the same host, port, and database name
-as ``DATABASE_URL`` is refused before a connection is opened. ``localhost``,
+single key in ``.env``. Application URLs are used only for the refusal check.
+A test URL with the same host, port, and database name
+as an application database is refused before a connection is opened. ``localhost``,
 ``127.0.0.1``, and ``::1`` are the same host.
 """
 
@@ -57,12 +57,11 @@ def _env_file_value(name: str) -> str:
 def production_database_urls() -> list[str]:
     """Return configured primary URLs without applying ``.env`` to the process."""
     found: list[str] = []
-    from_env = (os.environ.get("DATABASE_URL") or "").strip().strip('"').strip("'")
-    if from_env:
-        found.append(from_env)
-    from_file = _env_file_value("DATABASE_URL")
-    if from_file and from_file not in found:
-        found.append(from_file)
+    for key in ("DATABASE_URL", "KNOWLEDGE_DATABASE_URL", "GATEWAY_DATABASE_URL", "WES_WGS_DATABASE_URL"):
+        from_env = (os.environ.get(key) or "").strip().strip('"').strip("'")
+        for value in (from_env, _env_file_value(key)):
+            if value.startswith("postgres") and value not in found:
+                found.append(value)
     return found
 
 
@@ -91,7 +90,7 @@ def test_database_url() -> str:
         if database_identity(production) == candidate:
             host, port, database = candidate
             raise ProductionDatabaseRefused(
-                "TEST_DATABASE_URL identifies the same database as DATABASE_URL "
+                "TEST_DATABASE_URL identifies the same database as DATABASE_URL or a dedicated application URL "
                 f"({host}:{port}/{database}). Refusing to connect."
             )
     return url

@@ -15,6 +15,15 @@ import tests.postgres_isolation as isolation
 
 
 class ProductionUrlRefusalTest(unittest.TestCase):
+    def test_dedicated_application_databases_are_refused(self):
+        for key in ("KNOWLEDGE_DATABASE_URL", "GATEWAY_DATABASE_URL", "WES_WGS_DATABASE_URL"):
+            with self.subTest(key=key), patch.object(isolation, "_env_file_value", return_value=""), \
+                    patch.dict(os.environ, {key: "postgresql://app@localhost:55432/live",
+                                            "TEST_DATABASE_URL": "postgresql://test@127.0.0.1:55432/live"},
+                               clear=True):
+                with self.assertRaises(isolation.ProductionDatabaseRefused):
+                    isolation.test_database_url()
+
     def test_missing_test_url_does_not_fall_back_or_connect(self):
         with patch.object(isolation, "_env_file_value", return_value=""):
             with patch.dict(

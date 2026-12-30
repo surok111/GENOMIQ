@@ -1010,12 +1010,15 @@ class Migration0005Test(unittest.TestCase):
         peer_committed = threading.Event()
         rejection_error: list[BaseException] = []
         seal_error: list[BaseException] = []
+        connections = []
 
         def insert_rejection() -> None:
             try:
                 with psycopg.connect(self.schema_url) as conn:
-                    conn.execute("SET deadlock_timeout = '200ms'")
+                    connections.append(conn)
+                    # Check deferred constraints inside the connection lifetime.
                     with conn.transaction():
+                        conn.execute("SET LOCAL deadlock_timeout = '200ms'")
                         if not rejection_commits_first:
                             if not started.wait(15):
                                 raise TimeoutError("seal did not start")
@@ -1031,8 +1034,9 @@ class Migration0005Test(unittest.TestCase):
         def seal() -> None:
             try:
                 with psycopg.connect(self.schema_url) as conn:
-                    conn.execute("SET deadlock_timeout = '200ms'")
+                    connections.append(conn)
                     with conn.transaction():
+                        conn.execute("SET LOCAL deadlock_timeout = '200ms'")
                         if rejection_commits_first:
                             if not started.wait(15):
                                 raise TimeoutError("rejection did not start")
@@ -1054,6 +1058,8 @@ class Migration0005Test(unittest.TestCase):
         peer_committed.set()
         first.join(20)
         self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertEqual(len(connections), 2)
+        self.assertTrue(all(conn.closed for conn in connections), "race leaked a connection")
         return (
             rejection_error[0] if rejection_error else None,
             seal_error[0] if seal_error else None,

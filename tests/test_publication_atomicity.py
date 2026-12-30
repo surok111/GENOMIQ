@@ -1,10 +1,4 @@
-"""Atomic publication tests against the dedicated PostgreSQL database.
-
-Set ``TEST_DATABASE_URL`` to a database that is not ``DATABASE_URL``.
-These tests create version tables, write only inside that database, and drop
-those tables afterwards. A missing URL, or one that identifies the primary
-database, fails before a connection is opened.
-"""
+"""Atomic publication tests in a dedicated database on the disposable cluster."""
 
 from __future__ import annotations
 
@@ -23,53 +17,40 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from kb_version.errors import PublicationConflict
 from review_queue.errors import ReviewConflict
-from tests.postgres_isolation import test_database_url
+from tests.postgres_isolation import database_identity, test_database_url
 
 
 class IsolatedPublicationTest(unittest.TestCase):
-    url = ""
-    created_tables = False
-
     @classmethod
     def setUpClass(cls):
-        cls.url = test_database_url()
         import psycopg
+        from psycopg import sql
 
         from kb_version.schema import ensure_version_schema
         from review_queue.schema import ensure_review_schema
+        from tests.test_kb_migrate import _replace_database
 
+        source = test_database_url()
+        host, port, _ = database_identity(source)
+        if host != "loopback" or port == "5432":
+            raise AssertionError("publication tests require a disposable loopback cluster")
+        admin_url = _replace_database(source, "postgres")
+        name = "genomiq_publication_" + uuid.uuid4().hex
+        with psycopg.connect(admin_url, autocommit=True) as conn:
+            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        cls.addClassCleanup(cls.drop_database, admin_url, name)
+        cls.url = _replace_database(source, name)
         with psycopg.connect(cls.url) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT to_regclass('public.kb_version')")
-                if cur.fetchone()[0] is not None:
-                    raise unittest.SkipTest(
-                        "The disposable database already has kb_version. Refusing to write over it."
-                    )
             ensure_review_schema(conn)
             ensure_version_schema(conn)
-            conn.commit()
-        cls.created_tables = True
 
-    @classmethod
-    def tearDownClass(cls):
-        if not cls.created_tables:
-            return
+    @staticmethod
+    def drop_database(admin_url, name):
         import psycopg
+        from psycopg import sql
 
-        with psycopg.connect(cls.url) as conn:
-            conn.execute(
-                """
-                DROP TABLE IF EXISTS
-                    kb_current,
-                    kb_audit,
-                    kb_published_record,
-                    kb_snapshot_entity,
-                    kb_version,
-                    pending_changes
-                CASCADE
-                """
-            )
-            conn.commit()
+        with psycopg.connect(admin_url, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
 
     def setUp(self):
         import psycopg

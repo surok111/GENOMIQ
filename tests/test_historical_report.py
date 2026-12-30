@@ -184,6 +184,20 @@ class SnapshotValidationTest(unittest.TestCase):
 
 
 class ReportCommandTest(unittest.TestCase):
+    def test_redirected_cp1251_report_writes_both_files(self):
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp, io.TextIOWrapper(io.BytesIO(), encoding="cp1251") as out:
+            folder = Path(tmp)
+            args = argparse.Namespace(file=str(self._patient(folder)), kb_version=None)
+            with patch.object(run, "REPORTS_DIR", folder), patch.object(sys, "stdout", out), \
+                    patch("genedb.enrich.attach_live_db"), \
+                    patch("kb_version.report.resolve_report_base",
+                          return_value=(_report_base(), None, None, "2026-11-19T18:00:00+00:00")):
+                run.cmd_report(args)
+            self.assertTrue((folder / "patient_report.json").is_file())
+            self.assertTrue((folder / "patient_report.html").is_file())
+
     def _patient(self, folder: Path) -> Path:
         path = folder / "patient.txt"
         path.write_text("Ген: FAKEGENE1\nРезультат: CT\n", encoding="utf-8")
