@@ -6,7 +6,8 @@ from genomic_domain import (
     ObjectRepresentation, ReferenceContext, SequenceEdit, SNVRepresentation,
 )
 from ref_core_schema.identity import (
-    IdentityStatus, IdentityUnresolved, canonical_identity, compare_representations,
+    IdentityStatus, IdentityUnresolved, MatchStatus, canonical_identity,
+    compare_representations, match_candidates,
 )
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -92,6 +93,7 @@ def test_haplotype_identity_requires_component_canonical_keys():
     result = compare_representations(rep, rep)
     assert result.status is IdentityStatus.UNRESOLVED
     assert result.reason == "component_canonical_keys_required"
+    assert match_candidates(rep, ()) .status is MatchStatus.UNSUPPORTED
 
 
 def test_cnv_copy_number_and_method_do_not_change_locus_identity():
@@ -99,6 +101,7 @@ def test_cnv_copy_number_and_method_do_not_change_locus_identity():
         sequence_accession="NC_000001", sequence_version="11",
         sequence_digest=DIGEST,
     )
+
     def cnv(copy_number, method):
         return ObjectRepresentation(
             id=uuid4(), object_id=uuid4(), representation_type="cnv",
@@ -108,6 +111,28 @@ def test_cnv_copy_number_and_method_do_not_change_locus_identity():
             ),
             reference_context=context, valid_from=NOW, created_at=NOW,
         )
+
     assert canonical_identity(cnv(2, "method-a")).key == canonical_identity(
         cnv(3, "method-b")
     ).key
+
+
+def test_candidate_match_reports_not_found_exact_and_ambiguous():
+    query = _snv()
+    assert match_candidates(query, ()).status is MatchStatus.NOT_FOUND
+
+    exact = _snv()
+    result = match_candidates(query, (exact,))
+    assert result.status is MatchStatus.EXACT
+    assert result.object_ids == (exact.object_id,)
+
+    duplicate = _snv()
+    result = match_candidates(query, (exact, duplicate))
+    assert result.status is MatchStatus.AMBIGUOUS
+    assert set(result.object_ids) == {exact.object_id, duplicate.object_id}
+
+
+def test_candidate_match_does_not_guess_equivalence_for_different_context():
+    query = _snv()
+    other = _snv(digest="b" * 64)
+    assert match_candidates(query, (other,)).status is MatchStatus.NOT_FOUND
