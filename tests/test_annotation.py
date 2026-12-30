@@ -163,10 +163,12 @@ class AnnotationTest(unittest.TestCase):
             fasta_path=Path("/reference.fa"),
         )
         with patch("annotation.engine.local_vep.fetch",
-                   side_effect=LocalVepError("vep_timeout")):
+                   side_effect=LocalVepError("vep_nonzero_exit", exit_code=2, stderr=b"bad cache")):
             run = annotate(self.conn, self.outcome, self.reader, local_config=config)
         self.assertEqual(run["status"], "FAILED")
-        self.assertEqual(run["output"], {"reason": "vep_timeout"})
+        self.assertEqual(run["output"]["reason"], "vep_nonzero_exit")
+        self.assertEqual(run["output"]["exit_code"], 2)
+        self.assertEqual(run["output"]["stderr_excerpt"], "bad cache")
         self.assertEqual(run["manifest"]["requested_execution_mode"], "LOCAL_OFFLINE")
         self.assertEqual(run["manifest"]["requested_cache_release"], "116")
         self.assertEqual(run["manifest"]["adapter"], "ensembl-vep-local-cache/1")
