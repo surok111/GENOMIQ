@@ -168,5 +168,11 @@ def fetch(edit, config: Config) -> Artifact:
             "cache_directory_name": f"{config.species}/{config.cache_release}_{config.assembly}",
             "fasta_sha256": edit.reference.sequence_sha256,
             "adapter": ADAPTER,
+            "parameters": {
+                "mane": True, "check_existing": True, "af": True,
+                "cache": True, "offline": True, "format": "region",
+                "output": "json", "species": config.species,
+                "assembly": config.assembly, "cache_release": config.cache_release,
+            },
         },
     )
