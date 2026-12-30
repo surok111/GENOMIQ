@@ -163,6 +163,20 @@ class AnnotationTest(unittest.TestCase):
         timeout = annotate(self.conn, self.outcome, self.reader, local=replace(config, timeout=0.1))
         self.assertEqual(timeout["output"]["reason"], "local_timeout")
 
+    def test_gateway_startup_recovers_pending_requests(self):
+        rid = service.submit(self.conn, object_type="CNV", key="gateway-startup-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        from gateway.app.api.annotations import recover_pending
+        with patch.dict(os.environ, {"WES_WGS_DATABASE_URL": self.url}):
+            self.assertEqual(recover_pending(), 1)
+        state = service.status(self.conn, rid)
+        self.assertEqual(state["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in state["events"]],
+                         [(1, "FAILED", "interrupted"), (2, "UNSUPPORTED", "unsupported_object_type")])
+
     def test_recovery_after_executor_connection_restart(self):
         rid = service.submit(self.conn, object_type="CNV", key="restart-recovery")
         self.conn.execute(
