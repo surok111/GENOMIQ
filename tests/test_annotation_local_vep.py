@@ -38,7 +38,16 @@ class LocalVepTest(unittest.TestCase):
         self.row = {
             "assembly_name": "GRCh38", "seq_region_name": "1",
             "start": 3, "end": 3, "strand": 1, "allele_string": "C/G",
-            "transcript_consequences": [], "colocated_variants": [],
+            "transcript_consequences": [{
+                "variant_allele": "G", "consequence_terms": ["missense_variant"],
+                "gene_id": "ENSG000001", "transcript_id": "ENST000001",
+                "mane_select": "NM_000001.1",
+            }],
+            "colocated_variants": [{
+                "seq_region_name": "1", "start": 3, "end": 3, "strand": 1,
+                "allele_string": "C/G", "id": "rs-test",
+                "frequencies": {"G": {"eur": 0.12}}, "somatic": 1,
+            }],
         }
 
     def _completed(self, args, returncode=0, stdout=b"", stderr=b""):
@@ -95,7 +104,7 @@ class LocalVepTest(unittest.TestCase):
         def run(args, **kwargs):
             if args[-1] == "--help":
                 return self._completed(args, stdout=b"ensembl-vep 116.0")
-            return self._completed(args, stdout=(json.dumps(self.row) + "\\n").encode())
+            return self._completed(args, stdout=(json.dumps(self.row) + "\n").encode())
 
         with patch("annotation.local_vep.subprocess.run", side_effect=run):
             local_artifact = local_vep.fetch(self.edit, self.config)
