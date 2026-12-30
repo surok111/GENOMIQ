@@ -32,7 +32,7 @@ class Config:
     fasta_path: Path
     species: str = "homo_sapiens"
     assembly: str = "GRCh38"
-    timeout_seconds: int = 180
+    timeout_seconds: int = 900
     max_output_bytes: int = 32 * 1024 * 1024
 
     def __post_init__(self):
