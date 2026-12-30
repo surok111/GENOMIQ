@@ -149,6 +149,21 @@ class AnnotationTest(unittest.TestCase):
         self.assertEqual(restored.provenance, local_artifact.provenance)
         self.assertEqual(annotate(self.conn, self.outcome, self.reader, artifact=restored), run)
 
+    def test_local_vep_failure_is_recorded_with_requested_provenance(self):
+        config = type("LocalConfig", (), {
+            "species": "homo_sapiens", "assembly": "GRCh38", "cache_release": "116",
+        })()
+        with patch("annotation.engine.local_vep.fetch",
+                   side_effect=__import__("annotation.local_vep", fromlist=["LocalVepError"]).LocalVepError("vep_timeout")):
+            run = annotate(self.conn, self.outcome, self.reader, local_config=config)
+        self.assertEqual(run["status"], "FAILED")
+        self.assertEqual(run["output"], {"reason": "vep_timeout"})
+        self.assertEqual(run["manifest"]["requested_execution_mode"], "LOCAL_OFFLINE")
+        self.assertEqual(run["manifest"]["requested_cache_release"], "116")
+        self.assertEqual(run["manifest"]["adapter"], "ensembl-vep-local-cache/1")
+        self.assertEqual(run["manifest"]["parameters"]["offline"], True)
+        self.assertIsNone(run["artifact_id"])
+
     def test_history_and_idempotency(self):
         first = self.run_one(self.artifact)
         self.assertEqual(first, self.run_one(self.artifact))
