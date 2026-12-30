@@ -208,7 +208,8 @@ class AnnotationTest(unittest.TestCase):
         state = service.status(self.conn, rid)
         self.assertEqual(state["status"], "UNSUPPORTED")
         self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in state["events"]],
-                         [(1, "FAILED", "interrupted"), (2, "UNSUPPORTED", "unsupported_object_type")])
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
 
     def test_recovery_after_executor_connection_restart(self):
         rid = service.submit(self.conn, object_type="CNV", key="restart-recovery")
@@ -222,7 +223,8 @@ class AnnotationTest(unittest.TestCase):
             events = service.status(restarted, rid)["events"]
         self.assertEqual(recovered["status"], "UNSUPPORTED")
         self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in events],
-                         [(1, "FAILED", "interrupted"), (2, "UNSUPPORTED", "unsupported_object_type")])
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
 
     def test_request_interruption_and_conflict(self):
         rid = service.submit(self.conn, object_type="CNV", key="unsupported")
