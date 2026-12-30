@@ -135,6 +135,7 @@ class AnnotationTest(unittest.TestCase):
             control.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
         try:
             with psycopg.connect(url) as conn:
+                self.assertEqual(conn.info.server_version // 10000, 16)
                 applied = upgrade(conn, target="0009_annotation")
                 self.assertEqual(applied[-1], "0009_annotation")
                 self.assertEqual(
