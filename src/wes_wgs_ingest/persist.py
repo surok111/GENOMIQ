@@ -65,6 +65,8 @@ def ingest_vcf(
     batch_size: int = _BATCH,
     on_batch=None,
     cleanup_on_interrupt: bool = True,
+    normalization_release=None,
+    normalization_alignment=None,
     identity_hook=None,
 ) -> IngestResult:
     """Import source identity then parse one fresh analysis on the current schema.
@@ -103,6 +105,8 @@ def ingest_vcf(
                 last_notified = count
                 on_batch(count)
 
+        normalized = 0
+        normalization_status = "not_run" if normalization_release is None else "unsupported"
         interrupted = False
         extraction_id = execution_id = rejection_id = None
         with psycopg.connect(url) as conn:
@@ -170,6 +174,11 @@ def ingest_vcf(
                                 "INGEST_INTERRUPTED", "The parser execution did not complete."
                             )
                         execution_id = parsed.parser_execution_id
+                        if normalization_release is not None:
+                            from .pipeline import normalize_execution
+                            normalized, total = normalize_execution(conn, execution_id, normalization_release,
+                                                                    alignment=normalization_alignment)
+                            normalization_status = "partially_completed" if 0 < normalized < total else "completed_with_limitations"
                     _check_identity(path, inspection)
             # If retention was requested, commit the failed extraction alone.
         if interrupted:
@@ -182,6 +191,8 @@ def ingest_vcf(
             parsed_records=inspection.parsed_records, allele_count=inspection.allele_count,
             vcf_version=inspection.vcf_version, declared_build=inspection.declared_build,
             reused_artifact=reused, max_buffer=inspection.max_buffer,
+            normalization_status=normalization_status, normalized_allele_count=normalized,
+            reference_checked=execution_id is not None and normalization_release is not None,
             reference_status=inspection.reference_status,
             source_extraction_id=extraction_id, parser_execution_id=execution_id,
             file_level_rejection_id=rejection_id,

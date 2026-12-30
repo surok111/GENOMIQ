@@ -19,13 +19,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--germline", required=True, choices=("true", "false", "absent"))
     parser.add_argument("--subject-id", default=None)
     parser.add_argument("--database-url", default=None)
+    parser.add_argument("--reference-release")
+    parser.add_argument("--fasta", type=Path)
+    parser.add_argument("--fai", type=Path)
+    parser.add_argument("--index-id")
     args = parser.parse_args(argv)
+    resources = (args.reference_release, args.fasta, args.fai, args.index_id)
+    if any(resources) and not all(resources):
+        parser.error("--reference-release, --fasta, --fai and --index-id are required together")
+    from .pipeline import ReleaseFiles
     try:
         result = ingest_vcf(
             args.vcf,
             germline=args.germline,
             database_url=args.database_url,
             subject_id=args.subject_id,
+            normalization_release=ReleaseFiles(*resources) if all(resources) else None,
         )
     except IngestError as exc:
         json.dump(exc.as_dict(), sys.stdout, indent=2)

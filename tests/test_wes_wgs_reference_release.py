@@ -66,7 +66,7 @@ class ReferenceReleasePersistenceTest(unittest.TestCase):
     def test_upgrade_preserves_legacy_without_backfill(self):
         import psycopg
 
-        self.assertEqual(self.applied, ["0006_reference_release_manifest"])
+        self.assertEqual(self.applied, ["0006_reference_release_manifest", "0007_edit_history"])
         with psycopg.connect(self.url) as conn:
             self.assertEqual(upgrade(conn), [])
             self.assertIsNotNone(conn.execute(
@@ -162,6 +162,46 @@ class ReferenceReleasePersistenceTest(unittest.TestCase):
                     self.assertEqual(ref.reference_sequence_id, reference_id)
                     self.assertEqual(ref.manifest_sha256, manifest_sha256(manifest))
                     self.assertEqual(ref.read("1", 2, 9), "GTACGTA")
+
+    def test_phased_ingestion_and_concurrent_replay(self):
+        import tempfile
+        import psycopg
+        from tests.test_wes_wgs_reference_resources import fixture_bytes, make_manifest
+        from wes_wgs_ingest.persist import ingest_vcf
+        from wes_wgs_ingest.pipeline import ReleaseFiles, normalize_execution
+
+        fasta, index = fixture_bytes()
+        manifest = make_manifest(fasta, index)
+        manifest["release_id"] = self.manifest["release_id"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fa, fai, vcf = (root / name for name in ("tiny.fa", "tiny.fai", "input.vcf"))
+            fa.write_bytes(fasta)
+            fai.write_bytes(index)
+            vcf.write_text('##fileformat=VCFv4.2\n##reference=GRCh38\n'
+                           '##contig=<ID=chr1,length=10,assembly=GRCh38>\n'
+                           '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                           '##FORMAT=<ID=PS,Number=1,Type=Integer,Description="Phase set">\n'
+                           '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n'
+                           'chr1\t2\t.\tC\tG\t50\tPASS\t.\tGT:PS\t0|1:2\n'
+                           'chr1\t3\t.\tG\tT\t50\tPASS\t.\tGT:PS\t0|1:2\n')
+            with psycopg.connect(self.url) as conn, conn.transaction():
+                register_reference_release(conn, manifest=manifest,
+                    resources={"genome": fasta, "fai": index}, trust_policy=approved(manifest))
+            files = ReleaseFiles(manifest["release_id"], fa, fai, "fai")
+            result = ingest_vcf(vcf, germline="true", database_url=self.url, normalization_release=files)
+            execution = result.parser_execution_id
+            self.assertEqual(result.normalized_allele_count, 2)
+            def replay(_):
+                with psycopg.connect(self.url) as conn:
+                    return normalize_execution(conn, execution, files)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertEqual(list(pool.map(replay, range(2))), [(2, 2)] * 2)
+            with psycopg.connect(self.url) as conn:
+                self.assertEqual(conn.execute("SELECT result->'sequences' FROM wes_wgs.edit_phase_set "
+                    "WHERE parser_execution_id=%s", (execution,)).fetchone()[0], ["CG", "GT"])
+                self.assertEqual(conn.execute("SELECT count(*) FROM wes_wgs.edit_attempt WHERE "
+                    "parser_execution_id=%s", (execution,)).fetchone()[0], 2)
 
     def test_database_rejects_mismatched_and_mutated_envelopes(self):
         import psycopg
