@@ -79,7 +79,7 @@ def get_run(conn,run_id:UUID)->dict|None:
   "reference_release_id":str(manifest["reference_release_id"]) if manifest["reference_release_id"] else None,
   "parameters":manifest["parameters"],"environment":manifest["environment"],"requested_by":manifest["requested_by"],
   "created_at":manifest["created_at"].astimezone(timezone.utc).isoformat()}
- expected=hashlib.sha256(b"GENOMIQ:RUN-MANIFEST:v1\\0"+canonical_json_bytes(canonical)).hexdigest()
+ expected=hashlib.sha256(b"GENOMIQ:RUN-MANIFEST:v1"+bytes([0])+canonical_json_bytes(canonical)).hexdigest()
  manifest["integrity_valid"]=(expected==manifest["manifest_digest"])
  return {"manifest":manifest,"inputs":[dict(zip(("input_record_id","input_kind","input_id","content_sha256","ordinal","metadata"),x)) for x in inputs],"outputs":[dict(zip(("output_record_id","output_kind","output_id","content_sha256","ordinal","metadata"),x)) for x in outputs],"events":[dict(zip(("previous_status","new_status","reason_code","details","created_at"),x)) for x in events]}
 
@@ -95,5 +95,7 @@ def compare_runs(conn,left_run_id:UUID,right_run_id:UUID)->dict:
  engine_equal=(a["engine_name"],a["engine_version"],a["build_digest"])==(b["engine_name"],b["engine_version"],b["build_digest"])
  parameters_equal=a["parameters"]==b["parameters"]
  release_equal=a["reference_release_id"]==b["reference_release_id"]
- exact=comparable and input_equal and output_equal and engine_equal and parameters_equal and release_equal
- return {"status":"EXACT_MATCH" if exact else ("CHANGED" if comparable else "INCOMPARABLE"),"inputs_equal":input_equal,"outputs_equal":output_equal,"engine_equal":engine_equal,"parameters_equal":parameters_equal,"reference_release_equal":release_equal}
+ operation_equal=a["operation"]==b["operation"]
+ environment_equal=a["environment"]==b["environment"]
+ exact=comparable and input_equal and output_equal and engine_equal and parameters_equal and release_equal and operation_equal and environment_equal
+ return {"status":"EXACT_MATCH" if exact else ("CHANGED" if comparable else "INCOMPARABLE"),"inputs_equal":input_equal,"outputs_equal":output_equal,"engine_equal":engine_equal,"parameters_equal":parameters_equal,"reference_release_equal":release_equal,"operation_equal":operation_equal,"environment_equal":environment_equal}
