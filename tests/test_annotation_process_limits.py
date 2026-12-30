@@ -3,8 +3,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import requests
 
 from annotation.local import ExecutionError, Local
+from annotation import vep
 
 
 class LocalProcessLimitTest(unittest.TestCase):
@@ -33,6 +37,23 @@ class LocalProcessLimitTest(unittest.TestCase):
             self.local._invoke([sys.executable, "-c", "import sys; sys.stderr.write('x'*1000000)"])
         self.assertEqual(str(caught.exception), "local_output_limit")
         self.assertGreater(caught.exception.metadata["stderr_bytes"], 512)
+
+    def test_remote_response_content_length_limit(self):
+        def reply(body, headers=None):
+            response = requests.Response()
+            response.status_code = 200
+            response._content = body
+            response.headers.update(headers or {})
+            return response
+
+        responses = [
+            reply(b'{"releases":[116]}'),
+            reply(b'{"release":116}'),
+            reply(b"", {"Content-Length": str(vep.MAX_RESPONSE_BYTES + 1)}),
+        ]
+        with patch("requests.Session.get", side_effect=responses):
+            with self.assertRaisesRegex(vep.Mismatch, "provider_response_too_large"):
+                vep._request("https://rest.ensembl.org/fixture")
 
     def test_timeout_kills_child(self):
         slow = Local(sys.executable, self.local.cache, self.local.fasta, timeout=0.1,
