@@ -184,6 +184,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 register_object(conn, GenomicObject(object_id, ObjectType.SNV, (conflicting,), created_at=now))
 
     def test_haplotype_registration_rolls_back_all_partial_writes(self):
+        import psycopg
         from datetime import datetime, timezone
         from genomic_domain import (
             GenomicObject, HaplotypeRepresentation, ObjectRepresentation,
