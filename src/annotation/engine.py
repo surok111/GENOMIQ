@@ -46,6 +46,63 @@ def query(conn, run_id):
     return result
 
 
+def _json_diff(left, right, path=""):
+    """Return stable JSON-pointer paths whose values differ."""
+    if type(left) is not type(right):
+        return [path or "/"]
+    if isinstance(left, dict):
+        changed = []
+        for key in sorted(set(left) | set(right)):
+            token = str(key).replace("~", "~0").replace("/", "~1")
+            child = f"{path}/{token}"
+            if key not in left or key not in right:
+                changed.append(child)
+            else:
+                changed.extend(_json_diff(left[key], right[key], child))
+        return changed
+    if isinstance(left, list):
+        changed = []
+        for index in range(max(len(left), len(right))):
+            child = f"{path}/{index}"
+            if index >= len(left) or index >= len(right):
+                changed.append(child)
+            else:
+                changed.extend(_json_diff(left[index], right[index], child))
+        return changed
+    return [] if left == right else [path or "/"]
+
+
+def compare_runs(conn, left_run_id, right_run_id):
+    """Compare immutable run provenance and projected results without rewriting history."""
+    left, right = query(conn, left_run_id), query(conn, right_run_id)
+    fields = (
+        "semantic_key", "normalized", "reference", "parameters",
+        "engine", "adapter", "source",
+    )
+    left_manifest, right_manifest = left["manifest"], right["manifest"]
+    provenance = {}
+    for field in fields:
+        a, b = left_manifest.get(field), right_manifest.get(field)
+        if a != b:
+            provenance[field] = {"left": a, "right": b}
+    result_changes = {
+        "status": left["status"] != right["status"],
+        "output_paths": _json_diff(left["output"], right["output"]),
+        "assertion_paths": _json_diff(left["assertions"], right["assertions"]),
+    }
+    return {
+        "left_run_id": left_run_id,
+        "right_run_id": right_run_id,
+        "same_semantic_object": left["semantic_key"] == right["semantic_key"],
+        "same_provenance": not provenance,
+        "provenance_changes": provenance,
+        "result_changes": result_changes,
+        "results_identical": (left["status"] == right["status"]
+                              and not result_changes["output_paths"]
+                              and not result_changes["assertion_paths"]),
+    }
+
+
 def history(conn, semantic_key):
     return [r[0] for r in conn.execute("""
         SELECT run_id FROM wes_wgs.annotation_run WHERE semantic_key = %s
@@ -80,6 +137,8 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False):
         raise ValueError("choose a single source")
     identity = None
     claims = []
+    reference_snapshot = None
+    parameters = {"mane": True}
     edit = outcome.result_edit
     if outcome.status == NormalizationStatus.UNSUPPORTED:
         status, output = "UNSUPPORTED", {"reason": "unsupported_input"}
@@ -98,6 +157,14 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False):
                     or not any(c["name"] == context.contig and c["sha256"] == context.sequence_sha256
                                and c["length"] == context.length for c in reference["contigs"])):
                 raise vep.Mismatch("reference_mismatch")
+            reference_snapshot = {
+                "release_id": context.release_id,
+                "manifest_sha256": context.manifest_sha256,
+                "assembly": context.assembly,
+                "contig": context.contig,
+                "sequence_sha256": context.sequence_sha256,
+                "length": context.length,
+            }
             identity = verified
             vep.region_url(edit)
             if online:
@@ -126,9 +193,18 @@ def annotate(conn, outcome, reader, *, artifact=None, online=False):
         artifact_id = _digest(source)
     assertions = [dict(record_id=c["record_id"], locator=c["locator"], claim=c["claim"])
                   for c in claims]
-    manifest = dict(engine=VERSION, adapter=vep.ADAPTER, parameters={"mane": 1},
-                    requested_provider="Ensembl", requested_dataset="human/vep/region",
-                    normalized=json.loads(outcome.to_json()), semantic_key=key, source=source)
+    manifest = dict(
+        manifest_schema="genomiq.annotation-run/1",
+        engine=VERSION,
+        adapter=vep.ADAPTER,
+        parameters=parameters,
+        requested_provider="Ensembl",
+        requested_dataset="human/vep/region",
+        normalized=json.loads(outcome.to_json()),
+        semantic_key=key,
+        reference=reference_snapshot,
+        source=source,
+    )
     manifest["result_sha256"] = _digest(dict(status=status, output=output, assertions=assertions))
     # The run identity now commits to the complete projected result and assertions.
     run_id = _digest([manifest, status, output.get("reason")])
