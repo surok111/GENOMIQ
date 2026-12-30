@@ -139,7 +139,14 @@ class AnnotationTest(unittest.TestCase):
                 "parameters": {"offline": True, "cache_release": "116"},
             },
         )
+        remote_run = self.run_one(self.artifact)
         run = annotate(self.conn, self.outcome, self.reader, artifact=local_artifact)
+        comparison = compare_runs(self.conn, remote_run["run_id"], run["run_id"])
+        self.assertTrue(comparison["same_semantic_object"])
+        self.assertFalse(comparison["same_provenance"])
+        self.assertTrue(comparison["results_identical"])
+        self.assertEqual(comparison["result_changes"]["output_paths"], [])
+        self.assertEqual(comparison["result_changes"]["assertion_paths"], [])
         self.assertEqual(run["manifest"]["adapter"], "ensembl-vep-local-cache/1")
         self.assertEqual(run["manifest"]["parameters"], {"offline": True, "cache_release": "116"})
         self.assertEqual(run["manifest"]["source"]["execution_mode"], "LOCAL_OFFLINE")
