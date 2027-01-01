@@ -429,7 +429,7 @@ def _inspect(path, germline_assertion: str, germline_text: str | None) -> Inspec
         germline=germline_assertion,
         germline_text=germline_text if germline_assertion == "malformed" else None,
     )
-    session.set_retain_records(True)
+    session.set_retain_records(not session.header.preservation_only)
     return session.finish()
 
 
@@ -516,6 +516,35 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
         """,
         (execution.source_extraction_id,),
     ).fetchall()
+    if inspection.preservation_only:
+        if conn.execute(
+            "SELECT count(*) FROM wes_wgs.source_allele AS allele "
+            "JOIN wes_wgs.source_record AS record USING (source_record_id) "
+            "WHERE record.source_extraction_id = %s",
+            (execution.source_extraction_id,),
+        ).fetchone()[0]:
+            raise ParserError("preservation-only extraction must not create source alleles")
+        for row in records:
+            if row[2] != "unparsed":
+                raise ParserError("preservation-only extraction contains an interpreted source record")
+            insert_record_interpretation(
+                conn,
+                RecordInterpretation(
+                    execution.parser_execution_id,
+                    str(row[0]),
+                    execution.analysis_id,
+                    execution.source_artifact_id,
+                    execution.source_extraction_id,
+                    "unparsed",
+                    "NOT_ASSESSED",
+                    "absent",
+                    "MISSING",
+                    None,
+                    False,
+                    (),
+                ),
+            )
+        return len(records), 0
     views = {view.line_number: view for view in inspection.records}
     if set(views) != {int(row[1]) for row in records}:
         raise ParserError("the sealed extraction records do not match the parsed line numbers")
