@@ -835,6 +835,72 @@ class PersistTests(unittest.TestCase):
         self.assertEqual(empty_result.file_outcome, "REJECTED")
         self.assertIsNotNone(empty_result.source_extraction_id)
         self.assertIsNotNone(empty_result.parser_execution_id)
+
+        # Preservation-only imports keep the original header and complete data
+        # lines, but never choose a sample or create allele interpretations.
+        multisample = _write(
+            "##fileformat=VCFv4.2\\n"
+            "##reference=GRCh38\\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\\n'
+            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tS1\\tS2\\n"
+            "chr1\\t500\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\t0/0\\n"
+        )
+        self.addCleanup(multisample.unlink, missing_ok=True)
+        preserved = ingest_vcf(multisample, germline="true", database_url=url)
+        self.assertEqual(preserved.file_outcome, "BLOCKED")
+        self.assertTrue(preserved.preservation_only)
+        self.assertEqual(preserved.sample_count, 2)
+        self.assertEqual(preserved.parsed_records, 0)
+        with psycopg.connect(url) as conn:
+            headers = conn.execute(
+                "SELECT line_number, line_text FROM wes_wgs.source_header_line "
+                "WHERE source_extraction_id = %s ORDER BY line_number",
+                (preserved.source_extraction_id,),
+            ).fetchall()
+            self.assertEqual(headers[-1][1].split("\\t")[-2:], ["S1", "S2"])
+            raw_rows = conn.execute(
+                "SELECT retention, retained_line, record_state FROM wes_wgs.source_record "
+                "WHERE source_extraction_id = %s ORDER BY line_number",
+                (preserved.source_extraction_id,),
+            ).fetchall()
+            self.assertEqual(raw_rows, [(
+                "unparsed", "chr1\\t500\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\t0/0",
+                "NOT_ASSESSED",
+            )])
+            execution_shape = conn.execute(
+                "SELECT header_shape, build_result FROM wes_wgs.parser_execution "
+                "WHERE parser_execution_id = %s",
+                (preserved.parser_execution_id,),
+            ).fetchone()
+            self.assertEqual(execution_shape, ("unassessed", "confirmed"))
+            disposition = conn.execute(
+                "SELECT structural_disposition, record_state FROM wes_wgs.parser_record_interpretation "
+                "WHERE parser_execution_id = %s",
+                (preserved.parser_execution_id,),
+            ).fetchone()
+            self.assertEqual(disposition, ("unparsed", "NOT_ASSESSED"))
+
+        legacy = _write(
+            "##fileformat=VCFv4.1\\n##reference=GRCh38\\n"
+            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\n"
+            "chr1\\t600\\t.\\tC\\tT\\t.\\tPASS\\t.\\n"
+        )
+        self.addCleanup(legacy.unlink, missing_ok=True)
+        legacy_result = ingest_vcf(legacy, germline="true", database_url=url)
+        self.assertEqual(legacy_result.file_outcome, "BLOCKED")
+        self.assertTrue(legacy_result.preservation_only)
+        with psycopg.connect(url) as conn:
+            artifact_version = conn.execute(
+                "SELECT vcf_version FROM wes_wgs.source_artifact WHERE source_artifact_id = %s",
+                (legacy_result.source_artifact_id,),
+            ).fetchone()
+            self.assertEqual(artifact_version, ("4.1",))
+            legacy_row = conn.execute(
+                "SELECT retention, retained_line FROM wes_wgs.source_record "
+                "WHERE source_extraction_id = %s",
+                (legacy_result.source_extraction_id,),
+            ).fetchone()
+            self.assertEqual(legacy_row, ("unparsed", "chr1\\t600\\t.\\tC\\tT\\t.\\tPASS\\t."))
         with psycopg.connect(url) as conn:
             for result, code in (
                 (invalid_result, "VCF_NOT_VCF"), (empty_result, "VCF_NO_DATA_RECORDS"),
