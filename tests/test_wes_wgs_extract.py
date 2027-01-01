@@ -179,7 +179,7 @@ class ExtractionWorkflowTest(unittest.TestCase):
                 self.assertIsNotNone(stored.finished_at)
                 profile = get_extraction_profile(writer, first.extraction_profile_id)
                 self.assertEqual(profile.extractor_implementation, "wes_wgs_extract")
-                self.assertEqual(profile.extractor_version, "1")
+                self.assertEqual(profile.extractor_version, "2")
                 self.assertEqual(profile.extraction_contract_id, CONTRACT_ID)
                 self.assertEqual(profile.extraction_contract_version, CONTRACT_VERSION)
                 self.assertEqual(profile.configuration_sha256, CONFIGURATION_SHA256)
@@ -196,7 +196,7 @@ class ExtractionWorkflowTest(unittest.TestCase):
                 self.assertEqual(artifact[1], self.path.stat().st_size)
                 self.assertEqual(artifact[2], "4.2")
                 self.assertEqual(artifact[3], "GRCh38")
-                self.assertEqual(artifact[4], "wes_wgs_extract/1")
+                self.assertEqual(artifact[4], "wes_wgs_extract/2")
                 names = {
                     row[0]
                     for row in writer.execute(
