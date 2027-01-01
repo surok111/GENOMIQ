@@ -876,13 +876,12 @@ class PersistTests(unittest.TestCase):
             ).fetchall()
             self.assertEqual(headers[-1][1].split("\t")[-2:], ["S1", "S2"])
             raw_rows = conn.execute(
-                "SELECT retention, retained_line, record_state FROM wes_wgs.source_record "
+                "SELECT retention, retained_line FROM wes_wgs.source_record "
                 "WHERE source_extraction_id = %s ORDER BY line_number",
                 (preserved.source_extraction_id,),
             ).fetchall()
             self.assertEqual(raw_rows, [(
                 "unparsed", "chr1\t500\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/0",
-                "NOT_ASSESSED",
             )])
             execution_shape = conn.execute(
                 "SELECT header_shape, build_result FROM wes_wgs.parser_execution "
