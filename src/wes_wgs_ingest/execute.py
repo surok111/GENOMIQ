@@ -66,6 +66,7 @@ CONFIGURATION_TEXT = (
     "gvcf-primary-class=invalid\n"
     "sites-only-unparsed=not-assessed\n"
     "unsupported-header=preserve-only\n"
+    "preservation-only-row-validation=columns-chrom-pos-ref-alt-nonempty\n"
 )
 PARSER_PROFILE = hashlib.sha256(CONFIGURATION_TEXT.encode("utf-8")).hexdigest()
 ALTERNATE_PARSER_VERSION = "2"
