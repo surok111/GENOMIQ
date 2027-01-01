@@ -568,10 +568,6 @@ class ParseSession:
                 )
             )
             return None
-        if self.header.preservation_only:
-            if terminated:
-                self.complete_data_lines += 1
-            return _unparsed(line_number, decoded, "NOT_ASSESSED", unterminated=not terminated)
         if not terminated:
             return _unparsed(line_number, decoded, "NOT_ASSESSED", unterminated=True)
         self.complete_data_lines += 1
@@ -590,6 +586,27 @@ class ParseSession:
                 ),
             )
             self._findings.extend(view.findings)
+            return view
+        if self.header.preservation_only:
+            fields = decoded.split("\t")
+            local: list[Finding] = []
+            invalid = False
+            if fields[0] == "":
+                invalid = True
+                local.append(_field("CHROM", fields[0], line_number, "Empty CHROM stays empty."))
+            pos_value = vcf_integer(fields[1])
+            if pos_value is None or pos_value < 1:
+                invalid = True
+                local.append(_field("POS", fields[1], line_number, "POS must be a positive VCF integer."))
+            if fields[3] == "":
+                invalid = True
+                local.append(_field("REF", fields[3], line_number, "REF must not be empty."))
+            if fields[4] == "":
+                invalid = True
+                local.append(_field("ALT", fields[4], line_number, "ALT must not be empty."))
+            view = _unparsed(line_number, decoded, "INVALID" if invalid else "NOT_ASSESSED")
+            view.findings = tuple(local)
+            self._findings.extend(local)
             return view
         return self._parsed(line_number, decoded)
 
