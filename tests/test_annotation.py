@@ -33,6 +33,7 @@ from wes_wgs_ingest.reference_resources import open_registered_reference
 from wes_wgs_ingest.sequence_normalize import normalize
 from wes_wgs_ingest.validate import register_reference_release
 from wes_wgs_schema.migrate import upgrade
+from workspace_store import WorkspaceStore
 
 
 def response(edit, **changes):
@@ -124,39 +125,6 @@ class AnnotationTest(unittest.TestCase):
 
         return Fixture(sys.executable, root, self.paths[0]), info, script
 
-    def test_migration_0010_upgrades_postgresql_16_from_0009(self):
-        admin = test_database_url()
-        host, port, _ = database_identity(admin)
-        if host != "loopback" or port == "5432":
-            raise AssertionError("requires dedicated PostgreSQL 16 test cluster")
-        name = "test_annotation_upgrade_" + uuid.uuid4().hex
-        url = urlsplit(admin)._replace(path="/" + name).geturl()
-        with psycopg.connect(admin, autocommit=True) as control:
-            control.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-        try:
-            with psycopg.connect(url) as conn:
-                self.assertEqual(conn.info.server_version // 10000, 16)
-                applied = upgrade(conn, target="0009_annotation")
-                self.assertEqual(applied[-1], "0009_annotation")
-                self.assertEqual(
-                    conn.execute("SELECT to_regclass('wes_wgs.annotation_run')").fetchone()[0],
-                    "wes_wgs.annotation_run",
-                )
-                added = upgrade(conn)
-                self.assertEqual(added, ["0010_annotation_requests"])
-                self.assertEqual(upgrade(conn), [])
-                for table in ("annotation_request", "annotation_request_event", "annotation_evidence"):
-                    self.assertIsNotNone(
-                        conn.execute("SELECT to_regclass(%s)", ("wes_wgs." + table,)).fetchone()[0]
-                    )
-                self.assertEqual(
-                    conn.execute("SELECT version FROM wes_wgs.schema_migration ORDER BY version DESC LIMIT 1").fetchone()[0],
-                    "0010_annotation_requests",
-                )
-        finally:
-            with psycopg.connect(admin, autocommit=True) as control:
-                control.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
-
     def test_local_execution_and_offline_reprocessing(self):
         config, info, script = self.local_fixture()
         rid = service.submit(self.conn, outcome=self.outcome, key="offline")
@@ -195,36 +163,6 @@ class AnnotationTest(unittest.TestCase):
         script.write_text("import time; time.sleep(3)")
         timeout = annotate(self.conn, self.outcome, self.reader, local=replace(config, timeout=0.1))
         self.assertEqual(timeout["output"]["reason"], "local_timeout")
-
-    def test_gateway_startup_recovers_pending_requests(self):
-        rid = service.submit(self.conn, object_type="CNV", key="gateway-startup-recovery")
-        self.conn.execute(
-            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
-            (rid,),
-        )
-        from gateway.app.api.annotations import recover_pending
-        with patch.dict(os.environ, {"WES_WGS_DATABASE_URL": self.url}):
-            self.assertEqual(recover_pending(), 1)
-        state = service.status(self.conn, rid)
-        self.assertEqual(state["status"], "UNSUPPORTED")
-        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in state["events"]],
-                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
-                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
-
-    def test_recovery_after_executor_connection_restart(self):
-        rid = service.submit(self.conn, object_type="CNV", key="restart-recovery")
-        self.conn.execute(
-            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
-            (rid,),
-        )
-        self.conn.close()
-        with psycopg.connect(self.url, autocommit=True) as restarted:
-            recovered = service.execute(restarted, rid)
-            events = service.status(restarted, rid)["events"]
-        self.assertEqual(recovered["status"], "UNSUPPORTED")
-        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in events],
-                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
-                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
 
     def test_request_interruption_and_conflict(self):
         rid = service.submit(self.conn, object_type="CNV", key="unsupported")
@@ -394,6 +332,107 @@ class AnnotationTest(unittest.TestCase):
         self.assertIsNone(unsupported["semantic_key"])
         self.assertEqual(annotate(self.conn, self.outcome, None)["status"], "BLOCKED")
 
+    def test_vep_binding_rejects_wrong_variant_and_coerced_types(self):
+        # A provider response must identify the exact normalized allele.
+        invalid_bindings = (
+            {"assembly_name": "GRCh37"},
+            {"seq_region_name": "2"},
+            {"start": self.outcome.result_edit.start + 2},
+            {"end": self.outcome.result_edit.end + 1},
+            {"strand": -1},
+            {"allele_string": "C/T"},
+            {"start": True},
+            {"start": float(self.outcome.result_edit.start + 1)},
+            {"end": float(self.outcome.result_edit.end)},
+            {"strand": True},
+            {"assembly_name": 38},
+            {"seq_region_name": 1},
+            {"allele_string": None},
+        )
+        for change in invalid_bindings:
+            with self.subTest(change=change):
+                blocked = self.run_one(response(self.outcome.result_edit, **change))
+                self.assertEqual(blocked["status"], "BLOCKED")
+                self.assertEqual(blocked["output"]["reason"], "vep_binding_mismatch")
+                self.assertFalse(blocked["assertions"])
+                self.assertFalse(blocked["output"].get("transcripts", []))
+
+        wrong_url = replace(self.artifact, url=self.artifact.url + "&unexpected=1")
+        blocked = self.run_one(wrong_url)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "vep_binding_mismatch")
+        self.assertFalse(blocked["assertions"])
+
+        payload = json.loads(self.artifact.raw)
+        payload[0]["transcript_consequences"][0]["variant_allele"] = "T"
+        wrong_transcript_allele = replace(self.artifact, raw=json.dumps(payload).encode())
+        blocked = self.run_one(wrong_transcript_allele)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "transcript_allele_mismatch")
+        self.assertFalse(blocked["assertions"])
+
+        payload[0]["transcript_consequences"][0]["variant_allele"] = True
+        non_string_transcript_allele = replace(self.artifact, raw=json.dumps(payload).encode())
+        blocked = self.run_one(non_string_transcript_allele)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "transcript_allele_mismatch")
+        self.assertFalse(blocked["assertions"])
+
+    def test_vep_rejects_ambiguous_rows_and_duplicate_transcripts(self):
+        rows = json.loads(self.artifact.raw)
+        rows.append(dict(rows[0]))
+        blocked = self.run_one(replace(self.artifact, raw=json.dumps(rows).encode()))
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "ambiguous_vep_rows")
+        self.assertFalse(blocked["assertions"])
+        self.assertFalse(blocked["output"].get("transcripts", []))
+
+        payload = json.loads(self.artifact.raw)
+        duplicate = dict(payload[0]["transcript_consequences"][0])
+        duplicate["consequence_terms"] = ["synonymous_variant"]
+        payload[0]["transcript_consequences"].append(duplicate)
+        blocked = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["output"]["reason"], "ambiguous_transcript_consequence")
+        self.assertFalse(blocked["assertions"])
+        self.assertFalse(blocked["output"].get("transcripts", []))
+
+    def test_multiallelic_colocated_records_only_project_requested_alt(self):
+        payload = json.loads(self.artifact.raw)
+        row = payload[0]
+        record = {key: row[key] for key in ("seq_region_name", "start", "end", "strand")}
+        record.update(id="rs-multi", allele_string="C/G/T",
+                      frequencies={"G": {"eur": 0.12}, "T": {"eur": 0.91}},
+                      somatic=1, var_synonyms={"dbSNP": ["rs-multi"]}, pubmed=[12345])
+        row["colocated_variants"] = [record]
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["output"]["xrefs"],
+                         [{"record_id": "rs-multi", "locator": "/0/colocated_variants/0"}])
+        self.assertEqual(result["output"]["observations"], [
+            {"record_id": "rs-multi", "locator": "/0/colocated_variants/0",
+             "population": "eur", "frequency": 0.12, "kind": "observed",
+             "category": "population_specific_frequency", "state": "PRESENT"},
+        ])
+        # Record-level claims cannot safely be assigned to one ALT.
+        self.assertEqual(result["assertions"], [])
+
+    def test_colocated_records_require_exact_well_formed_allele_tokens(self):
+        payload = json.loads(self.artifact.raw)
+        row = payload[0]
+        template = {key: row[key] for key in ("seq_region_name", "start", "end", "strand")}
+        invalid = []
+        for index, allele_string in enumerate(("C/GA/T", "C/G/G", "A/G", "C//G")):
+            invalid.append(dict(template, id=f"rs-invalid-{index}", allele_string=allele_string,
+                                frequencies={"G": {"eur": 0.5}}))
+        invalid.append(dict(template, id="rs-float-coordinate", allele_string="C/G",
+                            start=float(row["start"]), frequencies={"G": {"eur": 0.5}}))
+        row["colocated_variants"] = invalid
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["output"]["xrefs"], [])
+        self.assertEqual(result["output"]["observations"], [])
+        self.assertEqual(result["assertions"], [])
     def test_indel_coordinates(self):
         for ref, alt, region in [("", "G", "1:3-2:1/G"), ("G", "", "1:3-3:1/-")]:
             outcome = self.normalized(2, ref, alt)
@@ -444,3 +483,193 @@ class AnnotationTest(unittest.TestCase):
         states = self.conn.execute("SELECT status FROM wes_wgs.annotation_event WHERE run_id=%s ORDER BY step",
                                    (a["run_id"],)).fetchall()
         self.assertEqual(states, [("PENDING",), ("RUNNING",), ("COMPLETED",)])
+
+
+    def test_null_optional_provider_fields_remain_unknown_not_failed(self):
+        payload = json.loads(self.artifact.raw)
+        for record in payload[0]["colocated_variants"]:
+            record["frequencies"] = None
+            record["var_synonyms"] = None
+            record["pubmed"] = None
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(result["output"]["population_state"], "UNKNOWN")
+        self.assertEqual(result["output"]["observations"], [])
+        self.assertEqual(
+            [item["claim"] for item in result["assertions"]],
+            [{"source_somatic_flag": flag, "category": "database_assertion",
+              "state": "CONFLICTING", "kind": "source_assertion"} for flag in (1, 0)],
+        )
+
+        payload[0]["transcript_consequences"] = None
+        payload[0]["colocated_variants"] = None
+        partial = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        self.assertEqual(partial["status"], "PARTIAL")
+        self.assertEqual(partial["output"]["transcript_state"], "UNKNOWN")
+        self.assertEqual(partial["output"]["population_state"], "UNKNOWN")
+
+
+    def test_null_optional_transcript_fields_are_not_projected_as_values(self):
+        payload = json.loads(self.artifact.raw)
+        transcript = payload[0]["transcript_consequences"][0]
+        for field in ("gene_symbol", "hgnc_id", "biotype", "mane_select", "amino_acids"):
+            transcript[field] = None
+        result = self.run_one(replace(self.artifact, raw=json.dumps(payload).encode()))
+        projected = result["output"]["transcripts"][0]
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(projected["mane_state"], "UNKNOWN")
+        for field in ("gene_symbol", "hgnc_id", "biotype", "mane_select", "amino_acids"):
+            self.assertNotIn(field, projected)
+
+    def test_local_binding_and_locators_follow_original_json_shape(self):
+        edit = self.outcome.result_edit
+        row = json.loads(self.artifact.raw)[0]
+        row["transcript_consequences"][0]["mane_select"] = None
+        local = replace(self.artifact, mode="local", url=vep.source_locator(edit, "local"))
+        for data, prefix in ((row, ""), ([row], "/0")):
+            result = self.run_one(replace(local, raw=json.dumps(data).encode()))
+            self.assertEqual(result["status"], "COMPLETED")
+            transcript = result["output"]["transcripts"][0]
+            self.assertEqual(transcript["locator"], prefix + "/transcript_consequences/0")
+            self.assertNotIn("mane_select", transcript)
+            self.assertEqual(result["assertions"][0]["locator"], prefix + "/colocated_variants/0/somatic")
+        for invalid in (dict(row, strand=True), dict(row, start=2.0)):
+            blocked = self.run_one(replace(local, raw=json.dumps(invalid).encode()))
+            self.assertEqual(blocked["output"]["reason"], "vep_binding_mismatch")
+        remote = self.run_one(replace(self.artifact, raw=json.dumps(row).encode()))
+        self.assertEqual(remote["status"], "FAILED")
+
+    def test_migration_0010_upgrades_postgresql_16_from_0009(self):
+        admin = test_database_url()
+        host, port, _ = database_identity(admin)
+        if host != "loopback" or port == "5432":
+            raise AssertionError("requires dedicated PostgreSQL 16 test cluster")
+        name = "test_annotation_upgrade_" + uuid.uuid4().hex
+        url = urlsplit(admin)._replace(path="/" + name).geturl()
+        with psycopg.connect(admin, autocommit=True) as control:
+            control.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            with psycopg.connect(url) as conn:
+                self.assertEqual(conn.info.server_version // 10000, 16)
+                applied = upgrade(conn, target="0009_annotation")
+                self.assertEqual(applied[-1], "0009_annotation")
+                self.assertEqual(
+                    conn.execute("SELECT to_regclass('wes_wgs.annotation_run')").fetchone()[0],
+                    "wes_wgs.annotation_run",
+                )
+                added = upgrade(conn)
+                self.assertEqual(added, ["0010_annotation_requests"])
+                self.assertEqual(upgrade(conn), [])
+                for table in ("annotation_request", "annotation_request_event", "annotation_evidence"):
+                    self.assertIsNotNone(
+                        conn.execute("SELECT to_regclass(%s)", ("wes_wgs." + table,)).fetchone()[0]
+                    )
+                self.assertEqual(
+                    conn.execute("SELECT version FROM wes_wgs.schema_migration ORDER BY version DESC LIMIT 1").fetchone()[0],
+                    "0010_annotation_requests",
+                )
+        finally:
+            with psycopg.connect(admin, autocommit=True) as control:
+                control.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
+    def test_gateway_startup_recovers_pending_requests(self):
+        rid = service.submit(self.conn, object_type="CNV", key="gateway-startup-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        from gateway.app.api.annotations import recover_pending
+        with patch.dict(os.environ, {"WES_WGS_DATABASE_URL": self.url}):
+            self.assertEqual(recover_pending(), 1)
+        state = service.status(self.conn, rid)
+        self.assertEqual(state["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in state["events"]],
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
+
+    def test_recovery_after_executor_connection_restart(self):
+        rid = service.submit(self.conn, object_type="CNV", key="restart-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        self.conn.close()
+        with psycopg.connect(self.url, autocommit=True) as restarted:
+            recovered = service.execute(restarted, rid)
+            events = service.status(restarted, rid)["events"]
+        self.assertEqual(recovered["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in events],
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
+
+
+    def test_synthetic_small_and_medium_batches_through_workspace_export(self):
+        """Exercise 5- and 30-variant synthetic batches through annotation, provenance and export."""
+        bases = self.reader.read("chr1", 0, 10)
+        variants = []
+        for position, reference_base in enumerate(bases):
+            for alternate_base in "ACGT":
+                if alternate_base != reference_base:
+                    variants.append((position, reference_base, alternate_base))
+
+        def execute_batch(batch):
+            records = []
+            for position, ref_base, alt_base in batch:
+                outcome = self.normalized(position, ref_base, alt_base)
+                artifact = response(outcome.result_edit)
+                result = annotate(self.conn, outcome, self.reader, artifact=artifact)
+                self.assertEqual(result["status"], "COMPLETED", result)
+                restored = query(self.conn, result["run_id"])
+                self.assertEqual(restored["manifest"]["source"]["release"], "fixture.1")
+                self.assertEqual(
+                    restored["manifest"]["source"]["sha256"],
+                    hashlib.sha256(artifact.raw).hexdigest(),
+                )
+                self.assertEqual(restored["output"]["transcripts"][0]["consequence_terms"],
+                                 ["missense_variant"])
+                self.assertEqual(len(restored["assertions"]), 2)
+                records.append(restored)
+            return records
+
+        small = execute_batch(variants[:5])
+        medium = execute_batch(variants)
+        self.assertEqual((len(small), len(medium)), (5, 30))
+        self.assertEqual(len({item["run_id"] for item in medium}), 30)
+        self.assertTrue(any(
+            observation["state"] == "ZERO"
+            for result in medium
+            for observation in result["output"]["observations"]
+        ), "the medium batch must preserve at least one numeric zero as typed ZERO")
+
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = WorkspaceStore(Path(folder) / "workspace.sqlite3")
+            project_id = workspace.create_project("Synthetic annotation battlefield")
+            operation_id = workspace.create_operation(
+                "annotation-engine", "annotation/2",
+                {"provider": "synthetic Ensembl VEP fixture", "reference": "tiny-release"},
+            )
+            workspace_run_id = workspace.create_run(project_id, operation_id)
+            workspace.transition_run(workspace_run_id, "READY")
+            workspace.transition_run(workspace_run_id, "RUNNING")
+            result_set_id = workspace.create_result_set(
+                workspace_run_id, schema_version="genomiq-annotation-battlefield-v1"
+            )
+            for ordinal, item in enumerate(medium):
+                workspace.add_result_item(
+                    result_set_id, ordinal, item["output"],
+                    provenance={
+                        "annotation_run_id": item["run_id"],
+                        "semantic_key": item["semantic_key"],
+                        "artifact_id": item["artifact_id"],
+                        "source": item["manifest"]["source"],
+                        "manifest_digest": item["manifest"]["output_sha256"],
+                    },
+                )
+            workspace.transition_run(workspace_run_id, "SUCCEEDED")
+            exported = json.loads(workspace.export_json(result_set_id))
+            tsv = workspace.export_tsv(result_set_id)
+            self.assertEqual(len(exported["items"]), 30)
+            self.assertEqual(len({row["provenance"]["annotation_run_id"]
+                                  for row in exported["items"]}), 30)
+            self.assertIn("provenance_json", tsv.splitlines()[0])
+            self.assertEqual(len(tsv.splitlines()), 31)
