@@ -179,14 +179,15 @@ class ParseSession:
                 view = self._data_line(raw, terminated)
                 if view is None:
                     break
-                self._publish.append(
-                    _Publish(
-                        view.line_number,
-                        view.record_state,
-                        [(allele.alt_index, allele.state) for allele in view.alleles if allele.storable],
-                        view.retention == "parsed",
+                if not self.header.preservation_only:
+                    self._publish.append(
+                        _Publish(
+                            view.line_number,
+                            view.record_state,
+                            [(allele.alt_index, allele.state) for allele in view.alleles if allele.storable],
+                            view.retention == "parsed",
+                        )
                     )
-                )
                 if self._retain:
                     self._records.append(view)
                 yield view
