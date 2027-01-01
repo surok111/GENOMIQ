@@ -511,6 +511,8 @@ class ParseSession:
                 )
         else:
             self._findings.append(_early_finding(self.header))
+        if not self.header.preservation_only:
+            self._header_records.clear()
 
     def _column_header(self, text: str, line_number: int) -> None:
         if text.endswith("\t"):
