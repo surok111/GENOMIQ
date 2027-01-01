@@ -141,6 +141,7 @@ class ParseSession:
         self._finished = False
         self.gvcf = False
         self.parsed_records = 0
+        self.source_records_seen = 0
         self.complete_data_lines = 0
         self.column_failures = 0
         self.allele_rows = 0
@@ -179,6 +180,7 @@ class ParseSession:
                 view = self._data_line(raw, terminated)
                 if view is None:
                     break
+                self.source_records_seen += 1
                 if not self.header.preservation_only:
                     self._publish.append(
                         _Publish(
@@ -295,6 +297,7 @@ class ParseSession:
             content_sha256=self.content_sha256,
             byte_size=self.byte_size,
             parsed_records=self.parsed_records,
+            source_record_count=self.source_records_seen,
             allele_count=self.allele_rows,
             max_buffer=self.max_buffer,
             reference_checked=False,
