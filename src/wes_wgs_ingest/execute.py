@@ -508,7 +508,7 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
         with conn.cursor(name="preserved_source_records") as cursor:
             cursor.execute(
                 """
-                SELECT source_record_id
+                SELECT source_record_id, record_state
                 FROM wes_wgs.source_record
                 WHERE source_extraction_id = %s AND retention = 'unparsed'
                 ORDER BY line_number
@@ -525,7 +525,7 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
                         execution.source_artifact_id,
                         execution.source_extraction_id,
                         "unparsed",
-                        "NOT_ASSESSED",
+                        row[1],
                         "absent",
                         "MISSING",
                         None,
