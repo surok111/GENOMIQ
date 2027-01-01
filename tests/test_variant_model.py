@@ -219,5 +219,80 @@ class HeaderAndArtifactTests(unittest.TestCase):
             SourceArtifact(uuid4(), "not-a-digest", 4)
 
 
+    def test_partial_record_does_not_force_all_alt_projections_to_same_status(self):
+        record = self.make_record(status=RecordStatus.PARTIAL)
+        alleles = record.allele_projections((RecordStatus.VALID, RecordStatus.UNSUPPORTED))
+        self.assertEqual([item.state for item in alleles],
+                         [RecordStatus.VALID, RecordStatus.UNSUPPORTED])
+
+    def test_alt_projection_states_must_match_alt_count(self):
+        record = self.make_record()
+        with self.assertRaisesRegex(ModelValidationError, "allele_projection_state_count_mismatch"):
+            record.allele_projections((RecordStatus.VALID,))
+
+    def test_alt_tokens_must_preserve_original_order_and_spelling(self):
+        with self.assertRaisesRegex(ModelValidationError, "alt_tokens_must_match_original_alt_field"):
+            self.make_record(alt_raw="C,G", alts=("G", "C"))
+
+    def test_info_number_a_cardinality_is_checked(self):
+        definition = HeaderFieldDefinition(
+            HeaderFieldKind.INFO, "AF", b'##INFO=<ID=AF,Number=A,Type=Float,Description="freq">',
+            NumberSpec.from_token("A"), "Float",
+        )
+        value = VCFFieldValue("AF", "0.1,0.2", ValueState.PRESENT, (0.1, 0.2), 2)
+        record = self.make_record()
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            chrom=record.chrom, pos1=record.pos1, ref=record.ref,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens,
+            info_values=(value,), sample_calls=record.sample_calls,
+        )
+        findings = record.validate_against_header(header(definitions=(definition,)))
+        self.assertNotIn("INFO_CARDINALITY_MISMATCH", {item.code for item in findings})
+
+    def test_format_number_g_cardinality_uses_sample_ploidy(self):
+        definition = HeaderFieldDefinition(
+            HeaderFieldKind.FORMAT, "PL", b'##FORMAT=<ID=PL,Number=G,Type=Integer,Description="likelihood">',
+            NumberSpec.from_token("G"), "Integer",
+        )
+        record = self.make_record()
+        gt = GenotypeCall("S1", "0/1", (0, 1), ("/",))
+        values = (VCFFieldValue("PL", "0,1,2,3,4,5", ValueState.PRESENT,
+                                (0, 1, 2, 3, 4, 5), 6),)
+        sample = SampleCall("S1", "0/1:0,1,2,3,4,5", values, gt)
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            chrom=record.chrom, pos1=record.pos1, ref=record.ref,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens,
+            format_keys=("PL",), sample_calls=(sample,),
+        )
+        findings = record.validate_against_header(header(definitions=(definition,)))
+        self.assertNotIn("FORMAT_CARDINALITY_MISMATCH", {item.code for item in findings})
+
+    def test_format_number_g_cardinality_mismatch_is_diagnostic(self):
+        definition = HeaderFieldDefinition(
+            HeaderFieldKind.FORMAT, "PL", b'##FORMAT=<ID=PL,Number=G,Type=Integer,Description="likelihood">',
+            NumberSpec.from_token("G"), "Integer",
+        )
+        record = self.make_record()
+        gt = GenotypeCall("S1", "0/1", (0, 1), ("/",))
+        values = (VCFFieldValue("PL", "0,1,2", ValueState.PRESENT, (0, 1, 2), 3),)
+        sample = SampleCall("S1", "0/1:0,1,2", values, gt)
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            chrom=record.chrom, pos1=record.pos1, ref=record.ref,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens,
+            format_keys=("PL",), sample_calls=(sample,),
+        )
+        findings = record.validate_against_header(header(definitions=(definition,)))
+        self.assertIn("FORMAT_CARDINALITY_MISMATCH", {item.code for item in findings})
+
+
 if __name__ == "__main__":
     unittest.main()
