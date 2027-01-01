@@ -247,6 +247,21 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(result.records[0].retained_line.split("\t")[-2:], ["0/1", "0/0"])
         self.assertIn("VCF_MULTISAMPLE", _codes(result))
 
+    def test_preservation_only_still_checks_row_column_shape(self) -> None:
+        path = _write(
+            "##fileformat=VCFv4.2\\n"
+            "##reference=GRCh38\\n"
+            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tS1\\tS2\\n"
+            "chr1\\t100\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\n"
+        )
+        result = inspect_vcf(path)
+        self.assertTrue(result.preservation_only)
+        self.assertEqual(result.source_record_count, 1)
+        self.assertEqual(result.parsed_records, 0)
+        self.assertEqual(result.records[0].retention, "unparsed")
+        self.assertEqual(result.records[0].record_state, "INVALID")
+        self.assertIn("REC_COLUMNS", _codes(result))
+
     # Фикстура 19: оборванная строка остаётся неразобранной, REF и ALT не дописываются.
     def test_malformed_line_invents_no_allele(self) -> None:
         result = inspect_vcf(FIXTURES / "19_malformed_columns.vcf")
