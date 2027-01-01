@@ -49,8 +49,8 @@ class NormalizationV2MigrationTest(unittest.TestCase):
 
         with psycopg.connect(self.url) as conn:
             applied = upgrade(conn)
-            self.assertEqual(applied[-3:], ["0008_p5_03_trusted_writer", "0009_annotation",
-                                           "0010_annotation_requests"])
+            self.assertEqual(applied[-3:], ["0009_annotation", "0010_annotation_requests",
+                                           "0011_preserve_unassessed_vcf"])
             writer = conn.execute("""
                 SELECT p.prosecdef, p.proconfig
                 FROM pg_proc AS p
