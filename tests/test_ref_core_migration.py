@@ -46,7 +46,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
         import psycopg
 
         with psycopg.connect(self.url) as conn:
-            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items", "0004_ingestion_staging", "0005_assertions_evidence", "0006_releases_and_run_manifests"])
+            self.assertEqual(upgrade(conn), ["0001_object_registry", "0002_canonical_identity_and_cross_references", "0003_annotation_items", "0004_ingestion_staging", "0005_assertions_evidence", "0006_releases_and_run_manifests", "0007_provenance_and_rights_guards"])
             self.assertEqual(upgrade(conn), [])
             self.assertEqual(status(conn)["head"], head_version())
             types = {
@@ -71,7 +71,7 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
                 "haplotype_representation", "haplotype_component", "gene_representation",
                 "genomic_region_representation", "transcript_representation",
                 "protein_representation", "canonical_identity", "external_cross_reference", "annotation_item",
-                "ingestion_run", "staged_artifact", "staged_source_record", "source_context", "assertion", "evidence", "assertion_evidence", "assertion_relation", "reference_release", "reference_release_member", "reference_release_validation", "run_manifest", "run_input", "run_output", "run_status_event",
+                "ingestion_run", "staged_artifact", "staged_source_record", "source_context", "assertion", "evidence", "assertion_evidence", "assertion_relation", "reference_release", "reference_release_member", "reference_release_validation", "rights_assessment", "rights_assessment_revocation", "run_manifest", "run_input", "run_output", "run_status_event",
             }.issubset(tables))
 
     def test_type_specific_foreign_key_rejects_mismatched_payload(self):
@@ -391,9 +391,14 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
         )
         now=datetime(2026,12,31,tzinfo=timezone.utc)
         release=ReferenceRelease("human-reference","v1","research","test",created_at=now)
-        member=ReleaseMember("ARTIFACT",uuid.uuid4(),"a"*64,12,uuid.uuid4(),"rights-v1","VERIFIED",1)
+        assessment_id=uuid.uuid4()
+        member=ReleaseMember("ARTIFACT",uuid.uuid4(),"a"*64,12,assessment_id,"rights-v1","VERIFIED",1)
         with psycopg.connect(self.url) as conn:
             upgrade(conn)
+            conn.execute("""INSERT INTO ref_core.rights_assessment(
+                rights_assessment_id,artifact_sha256,policy_version,purpose,decision,assessed_by,assessed_at
+            ) VALUES (%s,%s,'rights-v1','research','PERMITTED','test',%s)""",
+                (assessment_id,"a"*64,now))
             create_reference_release(conn,release)
             add_release_member(conn,release.release_id,member)
             transition_reference_release(conn,release.release_id,ReleaseStatus.VALIDATING)
@@ -426,6 +431,101 @@ class ReferenceCoreMigrationTest(unittest.TestCase):
             with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
                 with conn.transaction():
                     conn.execute("INSERT INTO ref_core.run_output(output_record_id,run_id,output_kind,output_ref_id,content_sha256,ordinal) VALUES (%s,%s,'ANNOTATION',%s,%s,2)",(uuid.uuid4(),run.run_id,uuid.uuid4(),"e"*64))
+
+
+    def test_source_context_rejects_record_from_another_run_or_artifact(self):
+        import psycopg
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        run_a, run_b = uuid.uuid4(), uuid.uuid4()
+        artifact_a, artifact_b, record_b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            for run_id in (run_a, run_b):
+                conn.execute("""INSERT INTO ref_core.ingestion_run(
+                    run_id,dataset_id,release_id,rights_assessment_id,rights_policy_version,
+                    adapter_name,adapter_version,requested_by,purpose
+                ) VALUES (%s,%s,%s,%s,'rights-v1','adapter','1','test','research')""",
+                    (run_id,uuid.uuid4(),uuid.uuid4(),uuid.uuid4()))
+            conn.execute("""INSERT INTO ref_core.staged_artifact(
+                artifact_id,run_id,source_uri,media_type,byte_size,sha256,retrieved_at
+            ) VALUES (%s,%s,'https://source.test/a','application/json',1,%s,%s),
+                     (%s,%s,'https://source.test/b','application/json',1,%s,%s)""",
+                (artifact_a,run_a,"a"*64,now,artifact_b,run_b,"b"*64,now))
+            conn.execute("""INSERT INTO ref_core.staged_source_record(
+                record_id,run_id,artifact_id,source_namespace,source_identifier,ordinal,payload,payload_sha256
+            ) VALUES (%s,%s,%s,'provider','record-b',1,'{"value":"b"}',%s)""",
+                (record_b,run_b,artifact_b,"c"*64))
+            with self.assertRaises(psycopg.errors.ForeignKeyViolation):
+                with conn.transaction():
+                    conn.execute("""INSERT INTO ref_core.source_context(
+                        context_id,ingestion_run_id,artifact_id,staged_record_id,
+                        rights_assessment_id,rights_policy_version,provider,dataset_release,
+                        adapter_name,adapter_version,artifact_sha256,artifact_uri,
+                        source_namespace,source_identifier,record_payload_sha256,parser_version,
+                        rights_status,captured_at
+                    ) VALUES (%s,%s,%s,%s,%s,'rights-v1','provider','release-1',
+                        'adapter','1',%s,'https://source.test/a','provider','record-b',%s,
+                        'parser-1','VERIFIED',%s)""",
+                        (uuid.uuid4(),run_a,artifact_a,record_b,uuid.uuid4(),"a"*64,"c"*64,now))
+
+    def test_release_publication_rejects_unknown_rights_assessment(self):
+        import psycopg
+        from datetime import datetime, timezone
+        from ref_core_schema.release_domain import ReferenceRelease, ReleaseMember
+        from ref_core_schema.release_store import create_reference_release, add_release_member
+
+        now=datetime(2026,12,31,tzinfo=timezone.utc)
+        release=ReferenceRelease("rights-unknown","v1","research","test",created_at=now)
+        member=ReleaseMember("ARTIFACT",uuid.uuid4(),"a"*64,10,uuid.uuid4(),"rights-v1","VERIFIED",1)
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            create_reference_release(conn,release)
+            with self.assertRaises(psycopg.errors.ForeignKeyViolation):
+                with conn.transaction():
+                    add_release_member(conn,release.release_id,member)
+
+    def test_release_publication_rejects_mismatched_or_revoked_rights(self):
+        import psycopg
+        from datetime import datetime, timezone
+        from ref_core_schema.release_domain import ReferenceRelease, ReleaseMember, ReleaseStatus
+        from ref_core_schema.release_store import (
+            create_reference_release, add_release_member, record_release_validation,
+            transition_reference_release,
+        )
+
+        now=datetime(2026,12,31,tzinfo=timezone.utc)
+        cases=(
+            ("wrong-artifact","b"*64,"rights-v1","research",False),
+            ("wrong-policy","a"*64,"rights-v2","research",False),
+            ("wrong-purpose","a"*64,"rights-v1","different-purpose",False),
+            ("revoked","a"*64,"rights-v1","research",True),
+        )
+        with psycopg.connect(self.url) as conn:
+            upgrade(conn)
+            for label,digest,policy,purpose,revoked in cases:
+                release=ReferenceRelease("rights-"+label,"v1","research","test",created_at=now)
+                assessment_id=uuid.uuid4()
+                member=ReleaseMember("ARTIFACT",uuid.uuid4(),"a"*64,10,assessment_id,"rights-v1","VERIFIED",1)
+                create_reference_release(conn,release)
+                conn.execute("""INSERT INTO ref_core.rights_assessment(
+                    rights_assessment_id,artifact_sha256,policy_version,purpose,decision,assessed_by,assessed_at
+                ) VALUES (%s,%s,%s,%s,'PERMITTED','test',%s)""",
+                    (assessment_id,digest,policy,purpose,now))
+                add_release_member(conn,release.release_id,member)
+                if revoked:
+                    conn.execute("""INSERT INTO ref_core.rights_assessment_revocation(
+                        revocation_id,rights_assessment_id,reason,revoked_by,revoked_at
+                    ) VALUES (%s,%s,'permission withdrawn','test',%s)""",(uuid.uuid4(),assessment_id,now))
+                transition_reference_release(conn,release.release_id,ReleaseStatus.VALIDATING)
+                record_release_validation(conn,release.release_id,ruleset_version="rights-test-v1",
+                    outcome="PASSED",report={"ok":True},validated_by="test",validated_at=now)
+                transition_reference_release(conn,release.release_id,ReleaseStatus.VALIDATED)
+                with self.subTest(case=label):
+                    with self.assertRaises(psycopg.errors.CheckViolation):
+                        with conn.transaction():
+                            transition_reference_release(conn,release.release_id,ReleaseStatus.PUBLISHED)
 
 
 if __name__ == "__main__":
