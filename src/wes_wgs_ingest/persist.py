@@ -35,6 +35,7 @@ class IngestResult:
     content_sha256: str
     byte_size: int
     parsed_records: int
+    source_record_count: int
     allele_count: int
     vcf_version: str | None
     declared_build: str | None
@@ -181,7 +182,8 @@ def ingest_vcf(
             file_outcome=inspection.file_outcome, structural_outcome=inspection.structural_outcome,
             complete=inspection.complete, findings=inspection.findings,
             content_sha256=inspection.content_sha256, byte_size=inspection.byte_size,
-            parsed_records=inspection.parsed_records, allele_count=inspection.allele_count,
+            parsed_records=inspection.parsed_records, source_record_count=inspection.source_record_count,
+            allele_count=inspection.allele_count,
             vcf_version=inspection.vcf_version, declared_build=inspection.declared_build,
             reused_artifact=reused, max_buffer=inspection.max_buffer,
             reference_status=inspection.reference_status,
