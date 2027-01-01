@@ -243,7 +243,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(len(result.records), 1)
         self.assertEqual(result.records[0].retention, "unparsed")
         self.assertEqual(result.records[0].record_state, "NOT_ASSESSED")
-        self.assertEqual(result.records[0].retained_line.split("\\t")[-2:], ["0/1", "0/0"])
+        self.assertEqual(result.records[0].retained_line.split("\t")[-2:], ["0/1", "0/0"])
         self.assertIn("VCF_MULTISAMPLE", _codes(result))
 
     # Фикстура 19: оборванная строка остаётся неразобранной, REF и ALT не дописываются.
@@ -839,11 +839,11 @@ class PersistTests(unittest.TestCase):
         # Preservation-only imports keep the original header and complete data
         # lines, but never choose a sample or create allele interpretations.
         multisample = _write(
-            "##fileformat=VCFv4.2\\n"
-            "##reference=GRCh38\\n"
-            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\\n'
-            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tS1\\tS2\\n"
-            "chr1\\t500\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\t0/0\\n"
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+            "chr1\t500\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/0\n"
         )
         self.addCleanup(multisample.unlink, missing_ok=True)
         preserved = ingest_vcf(multisample, germline="true", database_url=url)
@@ -857,14 +857,14 @@ class PersistTests(unittest.TestCase):
                 "WHERE source_extraction_id = %s ORDER BY line_number",
                 (preserved.source_extraction_id,),
             ).fetchall()
-            self.assertEqual(headers[-1][1].split("\\t")[-2:], ["S1", "S2"])
+            self.assertEqual(headers[-1][1].split("\t")[-2:], ["S1", "S2"])
             raw_rows = conn.execute(
                 "SELECT retention, retained_line, record_state FROM wes_wgs.source_record "
                 "WHERE source_extraction_id = %s ORDER BY line_number",
                 (preserved.source_extraction_id,),
             ).fetchall()
             self.assertEqual(raw_rows, [(
-                "unparsed", "chr1\\t500\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\t0/0",
+                "unparsed", "chr1\t500\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/0",
                 "NOT_ASSESSED",
             )])
             execution_shape = conn.execute(
@@ -881,9 +881,9 @@ class PersistTests(unittest.TestCase):
             self.assertEqual(disposition, ("unparsed", "NOT_ASSESSED"))
 
         legacy = _write(
-            "##fileformat=VCFv4.1\\n##reference=GRCh38\\n"
-            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\n"
-            "chr1\\t600\\t.\\tC\\tT\\t.\\tPASS\\t.\\n"
+            "##fileformat=VCFv4.1\n##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t600\t.\tC\tT\t.\tPASS\t.\n"
         )
         self.addCleanup(legacy.unlink, missing_ok=True)
         legacy_result = ingest_vcf(legacy, germline="true", database_url=url)
@@ -900,7 +900,7 @@ class PersistTests(unittest.TestCase):
                 "WHERE source_extraction_id = %s",
                 (legacy_result.source_extraction_id,),
             ).fetchone()
-            self.assertEqual(legacy_row, ("unparsed", "chr1\\t600\\t.\\tC\\tT\\t.\\tPASS\\t."))
+            self.assertEqual(legacy_row, ("unparsed", "chr1\t600\t.\tC\tT\t.\tPASS\t."))
         with psycopg.connect(url) as conn:
             for result, code in (
                 (invalid_result, "VCF_NOT_VCF"), (empty_result, "VCF_NO_DATA_RECORDS"),
