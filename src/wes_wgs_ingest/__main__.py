@@ -52,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         "preservation_only": result.preservation_only,
         "sample_count": result.sample_count,
         "parsed_records": result.parsed_records,
+        "source_record_count": result.source_record_count,
         "allele_count": result.allele_count,
         "reused_artifact": result.reused_artifact,
         "reference_checked": result.reference_checked,
