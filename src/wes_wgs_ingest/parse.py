@@ -28,6 +28,7 @@ from wes_wgs_ingest.stream import CHUNK_BYTES, BoundedLineReader, CappedRaw, Lin
 CONTRACT_ID = "genomiq-wes-wgs-vcf-input"
 CONTRACT_VERSION = "1.9"
 _VERSIONS = {
+    "##fileformat=VCFv4.1": "4.1",
     "##fileformat=VCFv4.2": "4.2",
     "##fileformat=VCFv4.3": "4.3",
     "##fileformat=VCFv4.4": "4.4",
@@ -47,6 +48,8 @@ class HeaderInfo:
     version: str | None = None
     sites_only: bool = False
     column_count: int = 0
+    preservation_only: bool = False
+    sample_count: int = 0
     format_ids: set[str] = field(default_factory=set)
     field_lines: list[str] = field(default_factory=list)
     declared_build: str | None = None
@@ -124,6 +127,7 @@ class ParseSession:
             identity_hook(self.path)
         self.header = HeaderInfo()
         self.header_lines = 0
+        self._header_records: list[tuple[int, str]] = []
         self._reader: BoundedLineReader | None = None
         self._capped: CappedRaw | None = None
         self._closers: list[object] = []
@@ -137,6 +141,7 @@ class ParseSession:
         self._finished = False
         self.gvcf = False
         self.parsed_records = 0
+        self.source_records_seen = 0
         self.complete_data_lines = 0
         self.column_failures = 0
         self.allele_rows = 0
@@ -155,6 +160,10 @@ class ParseSession:
     def set_retain_records(self, retain: bool) -> None:
         self._retain = retain
 
+    def header_records(self) -> tuple[tuple[int, str], ...]:
+        """Return original text header lines, including #CHROM, in file order."""
+        return tuple(self._header_records)
+
     def records(self):
         if self._finished:
             raise RuntimeError("parse session is already finished")
@@ -171,14 +180,16 @@ class ParseSession:
                 view = self._data_line(raw, terminated)
                 if view is None:
                     break
-                self._publish.append(
-                    _Publish(
-                        view.line_number,
-                        view.record_state,
-                        [(allele.alt_index, allele.state) for allele in view.alleles if allele.storable],
-                        view.retention == "parsed",
+                self.source_records_seen += 1
+                if not self.header.preservation_only:
+                    self._publish.append(
+                        _Publish(
+                            view.line_number,
+                            view.record_state,
+                            [(allele.alt_index, allele.state) for allele in view.alleles if allele.storable],
+                            view.retention == "parsed",
+                        )
                     )
-                )
                 if self._retain:
                     self._records.append(view)
                 yield view
@@ -286,10 +297,13 @@ class ParseSession:
             content_sha256=self.content_sha256,
             byte_size=self.byte_size,
             parsed_records=self.parsed_records,
+            source_record_count=self.source_records_seen,
             allele_count=self.allele_rows,
             max_buffer=self.max_buffer,
             reference_checked=False,
             reader_notes=self._reader_notes(),
+            preservation_only=self.header.preservation_only,
+            sample_count=self.header.sample_count,
         )
 
     def _apply_blocks(self, conflict_lines: set[int]) -> None:
@@ -441,6 +455,7 @@ class ParseSession:
                 self.header.early_code = "VCF_NOT_VCF"
                 self.header.early_line = line_number
                 break
+            self._header_records.append((line_number, decoded))
             if line_number == 1:
                 code = _first_line_code(decoded, raw)
                 if code is not None:
@@ -449,6 +464,13 @@ class ParseSession:
                     self.header.early_value = safe_text(decoded)
                     break
                 self.header.version = _VERSIONS[decoded]
+                if self.header.version == "4.1":
+                    self.header.preservation_only = True
+                    self._findings.append(_finding(
+                        "VCF_VERSION_UNSUPPORTED", "warning", "file",
+                        "VCF 4.1 is retained as source data without applying the 4.2–4.5 parser rules.",
+                        rule="TIM-56 preservation-only import",
+                    ))
                 continue
             if decoded.startswith("#CHROM"):
                 saw_column = True
@@ -493,6 +515,8 @@ class ParseSession:
                 )
         else:
             self._findings.append(_early_finding(self.header))
+        if not self.header.preservation_only:
+            self._header_records.clear()
 
     def _column_header(self, text: str, line_number: int) -> None:
         if text.endswith("\t"):
@@ -506,15 +530,23 @@ class ParseSession:
             return
         if len(fields) == 8:
             self.header.sites_only = True
+            self.header.sample_count = 0
             self.header.column_count = 8
             return
         if len(fields) == 10 and fields[8] == "FORMAT" and fields[9] != "":
+            self.header.sample_count = 1
             self.header.column_count = 10
             return
-        if len(fields) > 10 and fields[8] == "FORMAT":
-            self.header.early_code = "VCF_MULTISAMPLE"
-            self.header.early_line = line_number
-            self.header.early_value = str(len(fields) - 9)
+        if len(fields) > 10 and fields[8] == "FORMAT" and all(fields[9:]):
+            self.header.preservation_only = True
+            self.header.sample_count = len(fields) - 9
+            self.header.column_count = len(fields)
+            self._findings.append(_finding(
+                "VCF_MULTISAMPLE", "warning", "file",
+                f"{self.header.sample_count} sample columns are preserved without selecting or merging a sample.",
+                line_number=line_number,
+                rule="TIM-56 preservation-only import",
+            ))
             return
         self.header.early_code = "VCF_HEADER_COLUMNS"
         self.header.early_line = line_number
@@ -554,6 +586,27 @@ class ParseSession:
                 ),
             )
             self._findings.extend(view.findings)
+            return view
+        if self.header.preservation_only:
+            fields = decoded.split("\t")
+            local: list[Finding] = []
+            invalid = False
+            if fields[0] == "":
+                invalid = True
+                local.append(_field("CHROM", fields[0], line_number, "Empty CHROM stays empty."))
+            pos_value = vcf_integer(fields[1])
+            if pos_value is None or pos_value < 1:
+                invalid = True
+                local.append(_field("POS", fields[1], line_number, "POS must be a positive VCF integer."))
+            if fields[3] == "":
+                invalid = True
+                local.append(_field("REF", fields[3], line_number, "REF must not be empty."))
+            if fields[4] == "":
+                invalid = True
+                local.append(_field("ALT", fields[4], line_number, "ALT must not be empty."))
+            view = _unparsed(line_number, decoded, "INVALID" if invalid else "NOT_ASSESSED")
+            view.findings = tuple(local)
+            self._findings.extend(local)
             return view
         return self._parsed(line_number, decoded)
 
@@ -743,6 +796,8 @@ def decide_outcome(
     )
     if rejection:
         return "REJECTED"
+    if codes.intersection({"VCF_VERSION_UNSUPPORTED", "VCF_MULTISAMPLE"}):
+        return "BLOCKED"
     if germline == "false":
         return "REJECTED"
     if germline in {"absent", "malformed"} or codes.intersection(

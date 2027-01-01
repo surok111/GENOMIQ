@@ -35,6 +35,7 @@ class IngestResult:
     content_sha256: str
     byte_size: int
     parsed_records: int
+    source_record_count: int
     allele_count: int
     vcf_version: str | None
     declared_build: str | None
@@ -51,6 +52,8 @@ class IngestResult:
     source_extraction_id: str | None = None
     parser_execution_id: str | None = None
     file_level_rejection_id: str | None = None
+    preservation_only: bool = False
+    sample_count: int = 0
 
     def codes(self) -> list[str]:
         return [item.code for item in self.findings]
@@ -145,6 +148,11 @@ def ingest_vcf(
                     reused = reused or extraction.reused
                     extraction_id = extraction.source_extraction_id
                     interrupted = extraction.extraction_status == "failed"
+                    if not interrupted and extraction.record_count != inspection.source_record_count:
+                        raise IngestError(
+                            "INGEST_SOURCE_RECORD_MISMATCH",
+                            "The extracted source record count does not match the inspected file.",
+                        )
                     if not interrupted and extraction.record_count == 0 and (
                         "VCF_NO_DATA_RECORDS" in inspection.codes()
                     ):
@@ -179,7 +187,8 @@ def ingest_vcf(
             file_outcome=inspection.file_outcome, structural_outcome=inspection.structural_outcome,
             complete=inspection.complete, findings=inspection.findings,
             content_sha256=inspection.content_sha256, byte_size=inspection.byte_size,
-            parsed_records=inspection.parsed_records, allele_count=inspection.allele_count,
+            parsed_records=inspection.parsed_records, source_record_count=inspection.source_record_count,
+            allele_count=inspection.allele_count,
             vcf_version=inspection.vcf_version, declared_build=inspection.declared_build,
             reused_artifact=reused, max_buffer=inspection.max_buffer,
             reference_status=inspection.reference_status,
@@ -190,6 +199,8 @@ def ingest_vcf(
             normalized_allele_count=inspection.normalized_allele_count,
             source_extraction_id=extraction_id, parser_execution_id=execution_id,
             file_level_rejection_id=rejection_id,
+            preservation_only=inspection.preservation_only,
+            sample_count=inspection.sample_count,
         )
     except IngestError:
         raise

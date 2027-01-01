@@ -213,7 +213,6 @@ class CorpusTests(unittest.TestCase):
     def test_rejected_fixtures(self) -> None:
         cases = {
             "16_gvcf_non_ref_v42.vcf": "VCF_GVCF_UNSUPPORTED",
-            "17_multisample_v42.vcf": "VCF_MULTISAMPLE",
             "19_malformed_columns.vcf": "REC_COLUMNS",
             "20_not_a_vcf.bcf": "VCF_BCF_UNSUPPORTED",
             "21_family.ped": "VCF_PEDIGREE_UNSUPPORTED",
@@ -234,11 +233,34 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(result.records[0].alleles[0].state, "USABLE")
         self.assertEqual(result.records[0].ref_text, "A")
 
-    # Фикстура 17: два образца, парсер не выбирает ни один и не сохраняет записи.
-    def test_multisample_selects_no_sample_and_stores_no_records(self) -> None:
+    # Фикстура 17: оба образца и исходная строка сохраняются без интерпретации.
+    def test_multisample_is_preserved_without_selecting_a_sample(self) -> None:
         result = inspect_vcf(FIXTURES / "17_multisample_v42.vcf")
+        self.assertEqual(result.file_outcome, "BLOCKED")
+        self.assertTrue(result.preservation_only)
+        self.assertEqual(result.sample_count, 2)
         self.assertEqual(result.parsed_records, 0)
-        self.assertEqual(result.records, ())
+        self.assertEqual(result.source_record_count, 1)
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.records[0].retention, "unparsed")
+        self.assertEqual(result.records[0].record_state, "NOT_ASSESSED")
+        self.assertEqual(result.records[0].retained_line.split("\t")[-2:], ["0/1", "0/0"])
+        self.assertIn("VCF_MULTISAMPLE", _codes(result))
+
+    def test_preservation_only_still_checks_row_column_shape(self) -> None:
+        path = _write(
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+            "chr1\t100\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+        )
+        result = inspect_vcf(path)
+        self.assertTrue(result.preservation_only)
+        self.assertEqual(result.source_record_count, 1)
+        self.assertEqual(result.parsed_records, 0)
+        self.assertEqual(result.records[0].retention, "unparsed")
+        self.assertEqual(result.records[0].record_state, "INVALID")
+        self.assertIn("REC_COLUMNS", _codes(result))
 
     # Фикстура 19: оборванная строка остаётся неразобранной, REF и ALT не дописываются.
     def test_malformed_line_invents_no_allele(self) -> None:
@@ -395,8 +417,16 @@ class EdgeTests(unittest.TestCase):
         bom = _write("")
         bom.write_bytes(b"\xef\xbb\xbf##fileformat=VCFv4.2\n")
         self.assertIn("VCF_FILEFORMAT_MISSING", _codes(inspect_vcf(bom)))
-        old = inspect_vcf(_write("##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
-        self.assertEqual(old.file_outcome, "REJECTED")
+        old = inspect_vcf(_write(
+            "##fileformat=VCFv4.1\n##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t1\t.\tA\tG\t.\tPASS\t.\n"
+        ))
+        self.assertEqual(old.file_outcome, "BLOCKED")
+        self.assertTrue(old.preservation_only)
+        self.assertEqual(old.sample_count, 0)
+        self.assertEqual(old.parsed_records, 0)
+        self.assertEqual(old.records[0].retention, "unparsed")
         self.assertIn("VCF_VERSION_UNSUPPORTED", _codes(old))
         self.assertEqual(inspect_vcf(_write("##fileformat=VCFv4.5\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\n")).vcf_version, "4.5")
 
@@ -821,6 +851,99 @@ class PersistTests(unittest.TestCase):
         self.assertEqual(empty_result.file_outcome, "REJECTED")
         self.assertIsNotNone(empty_result.source_extraction_id)
         self.assertIsNotNone(empty_result.parser_execution_id)
+
+        # Preservation-only imports keep the original header and complete data
+        # lines, but never choose a sample or create allele interpretations.
+        multisample = _write(
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+            "chr1\t500\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/0\n"
+        )
+        self.addCleanup(multisample.unlink, missing_ok=True)
+        preserved = ingest_vcf(multisample, germline="true", database_url=url)
+        self.assertEqual(preserved.file_outcome, "BLOCKED")
+        self.assertTrue(preserved.preservation_only)
+        self.assertEqual(preserved.sample_count, 2)
+        self.assertEqual(preserved.parsed_records, 0)
+        self.assertEqual(preserved.source_record_count, 1)
+        with psycopg.connect(url) as conn:
+            headers = conn.execute(
+                "SELECT line_number, line_text FROM wes_wgs.source_header_line "
+                "WHERE source_extraction_id = %s ORDER BY line_number",
+                (preserved.source_extraction_id,),
+            ).fetchall()
+            self.assertEqual(headers[-1][1].split("\t")[-2:], ["S1", "S2"])
+            raw_rows = conn.execute(
+                "SELECT retention, retained_line FROM wes_wgs.source_record "
+                "WHERE source_extraction_id = %s ORDER BY line_number",
+                (preserved.source_extraction_id,),
+            ).fetchall()
+            self.assertEqual(raw_rows, [(
+                "unparsed", "chr1\t500\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t0/0",
+            )])
+            execution_shape = conn.execute(
+                "SELECT header_shape, build_result FROM wes_wgs.parser_execution "
+                "WHERE parser_execution_id = %s",
+                (preserved.parser_execution_id,),
+            ).fetchone()
+            self.assertEqual(execution_shape, ("unassessed", "confirmed"))
+            disposition = conn.execute(
+                "SELECT structural_disposition, record_state FROM wes_wgs.parser_record_interpretation "
+                "WHERE parser_execution_id = %s",
+                (preserved.parser_execution_id,),
+            ).fetchone()
+            self.assertEqual(disposition, ("unparsed", "NOT_ASSESSED"))
+
+        malformed_multi = _write(
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+            "chr1\t510\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+        )
+        self.addCleanup(malformed_multi.unlink, missing_ok=True)
+        malformed_result = ingest_vcf(malformed_multi, germline="true", database_url=url)
+        self.assertEqual(malformed_result.file_outcome, "REJECTED")
+        self.assertTrue(malformed_result.preservation_only)
+        self.assertEqual(malformed_result.source_record_count, 1)
+        with psycopg.connect(url) as conn:
+            raw_state = conn.execute(
+                "SELECT retention FROM wes_wgs.source_record "
+                "WHERE source_extraction_id = %s",
+                (malformed_result.source_extraction_id,),
+            ).fetchone()
+            self.assertEqual(raw_state, ("unparsed",))
+            interpreted_state = conn.execute(
+                "SELECT structural_disposition, record_state FROM wes_wgs.parser_record_interpretation "
+                "WHERE parser_execution_id = %s",
+                (malformed_result.parser_execution_id,),
+            ).fetchone()
+            self.assertEqual(interpreted_state, ("unparsed", "INVALID"))
+
+        legacy = _write(
+            "##fileformat=VCFv4.1\n##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t600\t.\tC\tT\t.\tPASS\t.\n"
+        )
+        self.addCleanup(legacy.unlink, missing_ok=True)
+        legacy_result = ingest_vcf(legacy, germline="true", database_url=url)
+        self.assertEqual(legacy_result.file_outcome, "BLOCKED")
+        self.assertTrue(legacy_result.preservation_only)
+        self.assertEqual(legacy_result.source_record_count, 1)
+        with psycopg.connect(url) as conn:
+            artifact_version = conn.execute(
+                "SELECT vcf_version FROM wes_wgs.source_artifact WHERE source_artifact_id = %s",
+                (legacy_result.source_artifact_id,),
+            ).fetchone()
+            self.assertEqual(artifact_version, ("4.1",))
+            legacy_row = conn.execute(
+                "SELECT retention, retained_line FROM wes_wgs.source_record "
+                "WHERE source_extraction_id = %s",
+                (legacy_result.source_extraction_id,),
+            ).fetchone()
+            self.assertEqual(legacy_row, ("unparsed", "chr1\t600\t.\tC\tT\t.\tPASS\t."))
         with psycopg.connect(url) as conn:
             for result, code in (
                 (invalid_result, "VCF_NOT_VCF"), (empty_result, "VCF_NO_DATA_RECORDS"),

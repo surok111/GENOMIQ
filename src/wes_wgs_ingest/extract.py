@@ -49,8 +49,8 @@ from wes_wgs_schema.repository import (
 )
 
 EXTRACTOR_IMPLEMENTATION = "wes_wgs_extract"
-EXTRACTOR_VERSION = "1"
-INGESTION_PROFILE_VERSION = "wes_wgs_extract/1"
+EXTRACTOR_VERSION = "2"
+INGESTION_PROFILE_VERSION = "wes_wgs_extract/2"
 CONFIGURATION_TEXT = (
     "alt-whole-dot=no-allele\n"
     "alt-split=comma\n"
@@ -59,10 +59,12 @@ CONFIGURATION_TEXT = (
     "dot-token=index-gap\n"
     "line-number=file-line\n"
     "classifications=not-stored\n"
+    "unsupported-header=preserve-only\n"
+    "header-lines=immutable-source\n"
 )
 CONFIGURATION_SHA256 = hashlib.sha256(CONFIGURATION_TEXT.encode("utf-8")).hexdigest()
 
-_VCF_VERSIONS = {"4.2", "4.3", "4.4", "4.5"}
+_VCF_VERSIONS = {"4.1", "4.2", "4.3", "4.4", "4.5"}
 _BUILDS = {"GRCh37", "GRCh38"}
 _FIELD_NAMES = (
     "chrom",
@@ -170,6 +172,7 @@ def publish_extraction(
                 profile.extraction_profile_id,
                 artifact_id,
             )
+            _write_header_lines(conn, session, extraction.source_extraction_id, artifact_id)
             final_status = outcome
             interrupted = False
             try:
@@ -368,6 +371,19 @@ def _ensure_profile(conn) -> ExtractionProfile:
     if profile is None:
         raise ExtractionError("extraction profile was not stored")
     return profile
+
+
+def _write_header_lines(conn, session: ParseSession, source_extraction_id: str, source_artifact_id: str) -> None:
+    for line_number, line_text in session.header_records():
+        conn.execute(
+            """
+            INSERT INTO wes_wgs.source_header_line (
+                source_header_line_id, source_artifact_id, source_extraction_id,
+                line_number, line_text
+            ) VALUES (%s, %s, %s, %s, %s)
+            """,
+            (str(uuid.uuid4()), source_artifact_id, source_extraction_id, line_number, line_text),
+        )
 
 
 def _write_records(

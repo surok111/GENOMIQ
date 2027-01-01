@@ -38,6 +38,7 @@ from wes_wgs_ingest.parse import (
     CONTRACT_VERSION,
     ParseSession,
     fingerprint,
+    vcf_integer,
 )
 from wes_wgs_schema.repository import (
     AlleleInterpretation,
@@ -54,7 +55,7 @@ from wes_wgs_schema.repository import (
 )
 
 PARSER_IMPLEMENTATION = "wes_wgs_parse"
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 CONFIGURATION_TEXT = (
     "classifications=interpretation-rows\n"
     "source-rows=immutable\n"
@@ -65,6 +66,8 @@ CONFIGURATION_TEXT = (
     "clinical-file-outcome=not-written\n"
     "gvcf-primary-class=invalid\n"
     "sites-only-unparsed=not-assessed\n"
+    "unsupported-header=preserve-only\n"
+    "preservation-only-row-validation=columns-chrom-pos-ref-alt-nonempty\n"
 )
 PARSER_PROFILE = hashlib.sha256(CONFIGURATION_TEXT.encode("utf-8")).hexdigest()
 ALTERNATE_PARSER_VERSION = "2"
@@ -428,7 +431,7 @@ def _inspect(path, germline_assertion: str, germline_text: str | None) -> Inspec
         germline=germline_assertion,
         germline_text=germline_text if germline_assertion == "malformed" else None,
     )
-    session.set_retain_records(True)
+    session.set_retain_records(not session.header.preservation_only)
     return session.finish()
 
 
@@ -443,6 +446,8 @@ def _header_shape(conn, source_extraction_id: str, inspection: Inspection) -> st
     ).fetchone()[0]
     if count == 0:
         return "not_mvp"
+    if inspection.preservation_only:
+        return "unassessed"
     if inspection.sites_only:
         return "sites_only"
     return "single_sample"
@@ -493,6 +498,81 @@ def _insert_execution(
 
 
 def _write_interpretations(conn, execution: ParserExecution, inspection: Inspection) -> tuple[int, int]:
+    if inspection.preservation_only:
+        if conn.execute(
+            "SELECT count(*) FROM wes_wgs.source_allele AS allele "
+            "JOIN wes_wgs.source_record AS record USING (source_record_id) "
+            "WHERE record.source_extraction_id = %s",
+            (execution.source_extraction_id,),
+        ).fetchone()[0]:
+            raise ParserError("preservation-only extraction must not create source alleles")
+        header = conn.execute(
+            """
+            SELECT line_text
+            FROM wes_wgs.source_header_line
+            WHERE source_extraction_id = %s AND left(line_text, 6) = '#CHROM'
+            """,
+            (execution.source_extraction_id,),
+        ).fetchone()
+        if header is None:
+            raise ParserError("preservation-only extraction has no retained #CHROM header")
+        expected_columns = len(header[0].split("\t"))
+        if expected_columns < 8:
+            raise ParserError("preservation-only extraction has an invalid #CHROM header")
+        record_count = 0
+        with conn.cursor(name="preserved_source_records") as cursor:
+            cursor.execute(
+                """
+                SELECT source_record_id, retained_line
+                FROM wes_wgs.source_record
+                WHERE source_extraction_id = %s AND retention = 'unparsed'
+                ORDER BY line_number
+                """,
+                (execution.source_extraction_id,),
+            )
+            for row in cursor:
+                fields = row[1].split("\t")
+                state = "NOT_ASSESSED"
+                finding_codes: tuple[str, ...] = ()
+                if len(fields) != expected_columns or row[1].endswith("\t"):
+                    state = "INVALID"
+                    finding_codes = ("REC_COLUMNS",)
+                else:
+                    invalid_fields = (
+                        fields[0] == ""
+                        or vcf_integer(fields[1]) is None
+                        or vcf_integer(fields[1]) < 1
+                        or fields[3] == ""
+                        or fields[4] == ""
+                    )
+                    if invalid_fields:
+                        state = "INVALID"
+                        finding_codes = ("REC_FIELD_TYPE",)
+                insert_record_interpretation(
+                    conn,
+                    RecordInterpretation(
+                        execution.parser_execution_id,
+                        str(row[0]),
+                        execution.analysis_id,
+                        execution.source_artifact_id,
+                        execution.source_extraction_id,
+                        "unparsed",
+                        state,
+                        "absent",
+                        "MISSING",
+                        None,
+                        False,
+                        finding_codes,
+                    ),
+                )
+                record_count += 1
+        source_count = conn.execute(
+            "SELECT count(*) FROM wes_wgs.source_record WHERE source_extraction_id = %s",
+            (execution.source_extraction_id,),
+        ).fetchone()[0]
+        if record_count != source_count:
+            raise ParserError("preservation-only source records are not all unparsed")
+        return record_count, 0
     records = conn.execute(
         """
         SELECT source_record_id, line_number, retention
