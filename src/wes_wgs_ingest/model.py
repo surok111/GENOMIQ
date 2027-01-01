@@ -144,6 +144,8 @@ class Inspection:
     contract_id: str = "genomiq-wes-wgs-vcf-input"
     contract_version: str = "1.9"
     reader_notes: dict[str, int] = field(default_factory=dict)
+    preservation_only: bool = False
+    sample_count: int = 0
 
     def codes(self) -> list[str]:
         return [item.code for item in self.findings]
