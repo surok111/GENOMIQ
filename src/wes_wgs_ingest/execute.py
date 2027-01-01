@@ -54,7 +54,7 @@ from wes_wgs_schema.repository import (
 )
 
 PARSER_IMPLEMENTATION = "wes_wgs_parse"
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 CONFIGURATION_TEXT = (
     "classifications=interpretation-rows\n"
     "source-rows=immutable\n"
@@ -65,6 +65,7 @@ CONFIGURATION_TEXT = (
     "clinical-file-outcome=not-written\n"
     "gvcf-primary-class=invalid\n"
     "sites-only-unparsed=not-assessed\n"
+    "unsupported-header=preserve-only\n"
 )
 PARSER_PROFILE = hashlib.sha256(CONFIGURATION_TEXT.encode("utf-8")).hexdigest()
 ALTERNATE_PARSER_VERSION = "2"
@@ -443,6 +444,8 @@ def _header_shape(conn, source_extraction_id: str, inspection: Inspection) -> st
     ).fetchone()[0]
     if count == 0:
         return "not_mvp"
+    if inspection.preservation_only:
+        return "unassessed"
     if inspection.sites_only:
         return "sites_only"
     return "single_sample"
