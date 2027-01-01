@@ -48,7 +48,6 @@ from wes_wgs_schema.repository import (
 SCHEMA_DATABASE = "genomiq_wes_wgs_parse"
 FIXTURES = ROOT / "tests" / "fixtures" / "wes_wgs"
 UNSEALABLE = {
-    "17_multisample_v42.vcf",
     "20_not_a_vcf.bcf",
     "21_family.ped",
 }
@@ -1103,6 +1102,11 @@ class ParserWorkflowTest(unittest.TestCase):
                         self.assertEqual(allele[1], "invalid")
                         self.assertEqual(allele[2], "NOT_ASSESSED")
                         self.assertIn("VCF_GVCF_UNSUPPORTED", result.finding_codes)
+                    if path.name == "17_multisample_v42.vcf":
+                        self.assertEqual(stored.header_shape, "unassessed")
+                        self.assertEqual(result.record_count, 1)
+                        self.assertEqual(result.allele_count, 0)
+                        self.assertIn("VCF_MULTISAMPLE", result.finding_codes)
                     if path.name == "19_malformed_columns.vcf":
                         self.assertEqual(stored.header_shape, "single_sample")
                         self.assertEqual(result.record_count, 1)
