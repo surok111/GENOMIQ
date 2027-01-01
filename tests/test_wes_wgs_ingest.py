@@ -240,6 +240,7 @@ class CorpusTests(unittest.TestCase):
         self.assertTrue(result.preservation_only)
         self.assertEqual(result.sample_count, 2)
         self.assertEqual(result.parsed_records, 0)
+        self.assertEqual(result.source_record_count, 1)
         self.assertEqual(len(result.records), 1)
         self.assertEqual(result.records[0].retention, "unparsed")
         self.assertEqual(result.records[0].record_state, "NOT_ASSESSED")
@@ -851,6 +852,7 @@ class PersistTests(unittest.TestCase):
         self.assertTrue(preserved.preservation_only)
         self.assertEqual(preserved.sample_count, 2)
         self.assertEqual(preserved.parsed_records, 0)
+        self.assertEqual(preserved.source_record_count, 1)
         with psycopg.connect(url) as conn:
             headers = conn.execute(
                 "SELECT line_number, line_text FROM wes_wgs.source_header_line "
@@ -889,6 +891,7 @@ class PersistTests(unittest.TestCase):
         legacy_result = ingest_vcf(legacy, germline="true", database_url=url)
         self.assertEqual(legacy_result.file_outcome, "BLOCKED")
         self.assertTrue(legacy_result.preservation_only)
+        self.assertEqual(legacy_result.source_record_count, 1)
         with psycopg.connect(url) as conn:
             artifact_version = conn.execute(
                 "SELECT vcf_version FROM wes_wgs.source_artifact WHERE source_artifact_id = %s",
