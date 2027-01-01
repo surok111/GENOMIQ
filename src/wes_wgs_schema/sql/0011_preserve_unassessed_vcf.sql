@@ -96,7 +96,7 @@ BEGIN
                   AND (
                       source.retention <> 'unparsed'
                       OR interpretation.structural_disposition <> 'unparsed'
-                      OR interpretation.record_state <> 'NOT_ASSESSED'
+                      OR interpretation.record_state NOT IN ('NOT_ASSESSED', 'INVALID')
                       OR interpretation.gt_key_disposition <> 'absent'
                       OR interpretation.genotype_state <> 'MISSING'
                       OR interpretation.genotype_text IS NOT NULL
