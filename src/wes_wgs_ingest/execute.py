@@ -532,17 +532,22 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
             )
             for row in cursor:
                 fields = row[1].split("\t")
-                state = "INVALID"
-                if (
-                    len(fields) == expected_columns
-                    and not row[1].endswith("\t")
-                    and fields[0] != ""
-                    and vcf_integer(fields[1]) is not None
-                    and vcf_integer(fields[1]) >= 1
-                    and fields[3] != ""
-                    and fields[4] != ""
-                ):
-                    state = "NOT_ASSESSED"
+                state = "NOT_ASSESSED"
+                finding_codes: tuple[str, ...] = ()
+                if len(fields) != expected_columns or row[1].endswith("\t"):
+                    state = "INVALID"
+                    finding_codes = ("REC_COLUMNS",)
+                else:
+                    invalid_fields = (
+                        fields[0] == ""
+                        or vcf_integer(fields[1]) is None
+                        or vcf_integer(fields[1]) < 1
+                        or fields[3] == ""
+                        or fields[4] == ""
+                    )
+                    if invalid_fields:
+                        state = "INVALID"
+                        finding_codes = ("REC_FIELD_TYPE",)
                 insert_record_interpretation(
                     conn,
                     RecordInterpretation(
@@ -557,7 +562,7 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
                         "MISSING",
                         None,
                         False,
-                        (),
+                        finding_codes,
                     ),
                 )
                 record_count += 1
