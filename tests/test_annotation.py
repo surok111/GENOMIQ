@@ -33,6 +33,7 @@ from wes_wgs_ingest.reference_resources import open_registered_reference
 from wes_wgs_ingest.sequence_normalize import normalize
 from wes_wgs_ingest.validate import register_reference_release
 from wes_wgs_schema.migrate import upgrade
+from workspace_store import WorkspaceStore
 
 
 def response(edit, **changes):
@@ -600,3 +601,72 @@ class AnnotationTest(unittest.TestCase):
         self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in events],
                          [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
                           (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
+
+
+    def test_synthetic_small_and_medium_batches_through_workspace_export(self):
+        """Exercise 5- and 30-variant synthetic batches through annotation, provenance and export."""
+        bases = self.reader.read("chr1", 0, 10)
+        variants = []
+        for position, reference_base in enumerate(bases):
+            for alternate_base in "ACGT":
+                if alternate_base != reference_base:
+                    variants.append((position, reference_base, alternate_base))
+
+        def execute_batch(batch):
+            records = []
+            for position, ref_base, alt_base in batch:
+                outcome = self.normalized(position, ref_base, alt_base)
+                artifact = response(outcome.result_edit)
+                result = annotate(self.conn, outcome, self.reader, artifact=artifact)
+                self.assertEqual(result["status"], "COMPLETED", result)
+                restored = query(self.conn, result["run_id"])
+                self.assertEqual(restored["manifest"]["source"]["release"], "fixture.1")
+                self.assertEqual(
+                    restored["manifest"]["source"]["sha256"],
+                    hashlib.sha256(artifact.raw).hexdigest(),
+                )
+                self.assertEqual(restored["output"]["transcripts"][0]["consequence_terms"],
+                                 ["missense_variant"])
+                self.assertTrue(any(item["state"] == "ZERO"
+                                    for item in restored["output"]["observations"]))
+                self.assertEqual(len(restored["assertions"]), 2)
+                records.append(restored)
+            return records
+
+        small = execute_batch(variants[:5])
+        medium = execute_batch(variants)
+        self.assertEqual((len(small), len(medium)), (5, 30))
+        self.assertEqual(len({item["run_id"] for item in medium}), 30)
+
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = WorkspaceStore(Path(folder) / "workspace.sqlite3")
+            project_id = workspace.create_project("Synthetic annotation battlefield")
+            operation_id = workspace.create_operation(
+                "annotation-engine", "annotation/2",
+                {"provider": "synthetic Ensembl VEP fixture", "reference": "tiny-release"},
+            )
+            workspace_run_id = workspace.create_run(project_id, operation_id)
+            workspace.transition_run(workspace_run_id, "READY")
+            workspace.transition_run(workspace_run_id, "RUNNING")
+            result_set_id = workspace.create_result_set(
+                workspace_run_id, schema_version="genomiq-annotation-battlefield-v1"
+            )
+            for ordinal, item in enumerate(medium):
+                workspace.add_result_item(
+                    result_set_id, ordinal, item["output"],
+                    provenance={
+                        "annotation_run_id": item["run_id"],
+                        "semantic_key": item["semantic_key"],
+                        "artifact_id": item["artifact_id"],
+                        "source": item["manifest"]["source"],
+                        "manifest_digest": item["manifest"]["output_sha256"],
+                    },
+                )
+            workspace.transition_run(workspace_run_id, "SUCCEEDED")
+            exported = json.loads(workspace.export_json(result_set_id))
+            tsv = workspace.export_tsv(result_set_id)
+            self.assertEqual(len(exported["items"]), 30)
+            self.assertEqual(len({row["provenance"]["annotation_run_id"]
+                                  for row in exported["items"]}), 30)
+            self.assertIn("provenance_json", tsv.splitlines()[0])
+            self.assertEqual(len(tsv.splitlines()), 31)
