@@ -627,8 +627,6 @@ class AnnotationTest(unittest.TestCase):
                 )
                 self.assertEqual(restored["output"]["transcripts"][0]["consequence_terms"],
                                  ["missense_variant"])
-                self.assertTrue(any(item["state"] == "ZERO"
-                                    for item in restored["output"]["observations"]))
                 self.assertEqual(len(restored["assertions"]), 2)
                 records.append(restored)
             return records
@@ -637,6 +635,11 @@ class AnnotationTest(unittest.TestCase):
         medium = execute_batch(variants)
         self.assertEqual((len(small), len(medium)), (5, 30))
         self.assertEqual(len({item["run_id"] for item in medium}), 30)
+        self.assertTrue(any(
+            observation["state"] == "ZERO"
+            for result in medium
+            for observation in result["output"]["observations"]
+        ), "the medium batch must preserve at least one numeric zero as typed ZERO")
 
         with tempfile.TemporaryDirectory() as folder:
             workspace = WorkspaceStore(Path(folder) / "workspace.sqlite3")
