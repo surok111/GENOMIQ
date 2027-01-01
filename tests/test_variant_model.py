@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import unittest
+from dataclasses import FrozenInstanceError
+from uuid import uuid4
+
+from genomic_domain import ReferenceContext
+from variant_model import (
+    DiagnosticScope,
+    DiagnosticSeverity,
+    GenotypeCall,
+    HeaderFieldDefinition,
+    HeaderFieldKind,
+    ModelValidationError,
+    NumberKind,
+    NumberSpec,
+    RecordStatus,
+    SampleCall,
+    SourceArtifact,
+    SourceVariantRecord,
+    ValueState,
+    VCFFieldValue,
+    VCFHeader,
+    VariantAllele,
+)
+
+
+def header(*, samples: tuple[str, ...] = ("S1",), definitions=()) -> VCFHeader:
+    columns = (
+        "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO",
+        *(("FORMAT", *samples) if samples else ()),
+    )
+    return VCFHeader(
+        fileformat="VCFv4.5",
+        raw_lines=(b"##fileformat=VCFv4.5\n", b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"),
+        columns=columns,
+        sample_ids=samples,
+        definitions=tuple(definitions),
+    )
+
+
+class NumberSpecTests(unittest.TestCase):
+    def test_fixed_and_symbolic_cardinalities(self):
+        self.assertEqual(NumberSpec.from_token("2").expected_count(alt_count=3), 2)
+        self.assertEqual(NumberSpec.from_token("A").expected_count(alt_count=3), 3)
+        self.assertEqual(NumberSpec.from_token("R").expected_count(alt_count=3), 4)
+        self.assertIsNone(NumberSpec.from_token(".").expected_count(alt_count=3))
+
+    def test_genotype_cardinality_depends_on_ploidy(self):
+        number_g = NumberSpec.from_token("G")
+        self.assertEqual(number_g.kind, NumberKind.G)
+        self.assertEqual(number_g.expected_count(alt_count=2, ploidy=2), 6)
+        self.assertEqual(number_g.expected_count(alt_count=2, ploidy=1), 3)
+        self.assertIsNone(number_g.expected_count(alt_count=2))
+
+    def test_unknown_number_token_is_retained(self):
+        spec = NumberSpec.from_token("future")
+        self.assertEqual(spec.kind, NumberKind.UNKNOWN)
+        self.assertEqual(spec.raw, "future")
+
+
+class GenotypeCallTests(unittest.TestCase):
+    def test_diploid_unphased_call(self):
+        call = GenotypeCall("S1", "0/2", (0, 2), ("/",))
+        self.assertEqual(call.ploidy, 2)
+        self.assertIs(call.phased, False)
+
+    def test_phased_call_preserves_original_separator(self):
+        call = GenotypeCall("S1", "1|2", (1, 2), ("|",), phase_set="17")
+        self.assertIs(call.phased, True)
+        self.assertEqual(call.phase_set, "17")
+
+    def test_partial_missing_call_is_not_reference(self):
+        call = GenotypeCall("S1", "./1", (None, 1), ("/",))
+        self.assertEqual(call.allele_indices, (None, 1))
+        self.assertEqual(call.raw_gt, "./1")
+
+    def test_haploid_missing_call(self):
+        call = GenotypeCall("S1", ".", (None,), ())
+        self.assertEqual(call.ploidy, 1)
+
+    def test_mixed_phase_separators_are_preserved(self):
+        call = GenotypeCall("S1", "0|1/2", (0, 1, 2), ("|", "/"))
+        self.assertIsNone(call.phased)
+        self.assertEqual(call.separators, ("|", "/"))
+
+    def test_raw_and_typed_gt_must_agree(self):
+        with self.assertRaisesRegex(ModelValidationError, "gt_raw_and_parsed_values_disagree"):
+            GenotypeCall("S1", "0/1", (0, 2), ("/",))
+
+    def test_gt_index_out_of_original_alt_range_is_diagnostic(self):
+        call = GenotypeCall("S1", "0/3", (0, 3), ("/",))
+        findings = call.validate_alt_count(2)
+        self.assertEqual(findings[0].code, "GT_ALLELE_INDEX_OUT_OF_RANGE")
+        self.assertEqual(findings[0].scope, DiagnosticScope.SAMPLE)
+        self.assertEqual(findings[0].severity, DiagnosticSeverity.ERROR)
+
+
+class SourceVariantRecordTests(unittest.TestCase):
+    def make_record(self, *, samples=("S1",), alt_raw="C,G", alts=("C", "G"), gt="1/2",
+                    raw_fields=None, status=RecordStatus.VALID):
+        artifact_id = uuid4()
+        record_id = uuid4()
+        if raw_fields is None:
+            raw_fields = ("1", "101", ".", "A", alt_raw, ".", "PASS", ".", "GT", gt)
+        sample_calls = tuple(
+            SampleCall(sample, gt, genotype=GenotypeCall(sample, gt, (1, 2), ("/",)))
+            for sample in samples
+        )
+        return SourceVariantRecord(
+            record_id=record_id,
+            artifact_id=artifact_id,
+            record_index=1,
+            line_number=3,
+            raw_line=("\t".join(raw_fields) + "\n").encode(),
+            raw_fields=tuple(raw_fields),
+            chrom="1",
+            pos1=101,
+            ref="A",
+            alt_raw=alt_raw,
+            alt_tokens=alts,
+            sample_calls=sample_calls,
+            status=status,
+        )
+
+    def test_multiallelic_projection_retains_original_one_based_indexes(self):
+        record = self.make_record()
+        alleles = record.allele_projections()
+        self.assertEqual([(a.alt_index, a.alt) for a in alleles], [(1, "C"), (2, "G")])
+        self.assertTrue(all(a.record_id == record.record_id for a in alleles))
+
+    def test_gt_indexes_still_refer_to_original_alt_order(self):
+        record = self.make_record()
+        self.assertEqual(record.sample_calls[0].genotype.allele_indices, (1, 2))
+        self.assertEqual([a.alt for a in record.allele_projections()], ["C", "G"])
+
+    def test_out_of_range_gt_is_not_silently_repaired(self):
+        record = self.make_record(gt="0/3")
+        findings = record.sample_calls[0].genotype.validate_alt_count(len(record.alt_tokens))
+        self.assertEqual(findings[0].code, "GT_ALLELE_INDEX_OUT_OF_RANGE")
+
+    def test_header_sample_mismatch_is_diagnostic(self):
+        record = self.make_record(samples=("S2",))
+        findings = record.validate_against_header(header(samples=("S1",)))
+        self.assertIn("HEADER_RECORD_SAMPLE_MISMATCH", {item.code for item in findings})
+
+    def test_column_count_mismatch_is_diagnostic(self):
+        record = self.make_record(raw_fields=("1", "101", ".", "A", "C,G", ".", "PASS", "."))
+        findings = record.validate_against_header(header(samples=("S1",)))
+        self.assertIn("HEADER_RECORD_COLUMN_COUNT_MISMATCH", {item.code for item in findings})
+
+    def test_undeclared_info_and_format_fields_are_visible(self):
+        info = VCFFieldValue("NEW_INFO", "x", ValueState.UNSUPPORTED)
+        record = self.make_record()
+        record = SourceVariantRecord(
+            record_id=record.record_id,
+            artifact_id=record.artifact_id,
+            record_index=record.record_index,
+            line_number=record.line_number,
+            raw_line=record.raw_line,
+            raw_fields=record.raw_fields,
+            chrom=record.chrom,
+            pos1=record.pos1,
+            ref=record.ref,
+            alt_raw=record.alt_raw,
+            alt_tokens=record.alt_tokens,
+            info_values=(info,),
+            format_keys=("UNKNOWN_GT",),
+            sample_calls=record.sample_calls,
+        )
+        findings = record.validate_against_header(header())
+        codes = {item.code for item in findings}
+        self.assertIn("INFO_FIELD_UNDECLARED", codes)
+        self.assertIn("FORMAT_FIELD_UNDECLARED", codes)
+
+    def test_reference_block_has_no_allele_projection(self):
+        record = self.make_record(alt_raw=".", alts=())
+        self.assertEqual(record.allele_projections(), ())
+
+    def test_source_record_is_immutable(self):
+        record = self.make_record()
+        with self.assertRaises(FrozenInstanceError):
+            record.pos1 = 102
+
+
+class HeaderAndArtifactTests(unittest.TestCase):
+    def test_header_sample_order_is_preserved(self):
+        value = header(samples=("tumour", "normal"))
+        self.assertEqual(value.sample_ids, ("tumour", "normal"))
+        self.assertEqual(value.sample_count, 2)
+
+    def test_header_rejects_reordered_sample_ids(self):
+        with self.assertRaisesRegex(ModelValidationError, "sample_ids_must_match_header_column_order"):
+            VCFHeader(
+                fileformat="VCFv4.5",
+                raw_lines=(b"header\n",),
+                columns=("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", "A", "B"),
+                sample_ids=("B", "A"),
+            )
+
+    def test_header_digest_uses_exact_raw_lines(self):
+        value = header()
+        self.assertEqual(len(value.digest), 64)
+
+    def test_field_zero_is_present_not_missing(self):
+        zero = VCFFieldValue("DP", "0", ValueState.PRESENT, 0, observed_count=1)
+        missing = VCFFieldValue("DP", ".", ValueState.MISSING)
+        unknown = VCFFieldValue("DP", None, ValueState.UNKNOWN)
+        self.assertEqual(zero.typed_value, 0)
+        self.assertEqual(zero.state, ValueState.PRESENT)
+        self.assertEqual(missing.state, ValueState.MISSING)
+        self.assertEqual(unknown.state, ValueState.UNKNOWN)
+
+    def test_artifact_requires_sha256_and_preserves_size(self):
+        artifact = SourceArtifact(uuid4(), "a" * 64, 0, original_filename="empty.vcf")
+        self.assertEqual(artifact.byte_size, 0)
+        self.assertEqual(artifact.digest, "a" * 64)
+        with self.assertRaisesRegex(ModelValidationError, "artifact_sha256_must_be_lowercase_sha256"):
+            SourceArtifact(uuid4(), "not-a-digest", 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
