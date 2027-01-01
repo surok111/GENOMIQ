@@ -183,42 +183,6 @@ class SourceVariantRecordTests(unittest.TestCase):
             record.pos1 = 102
 
 
-class HeaderAndArtifactTests(unittest.TestCase):
-    def test_header_sample_order_is_preserved(self):
-        value = header(samples=("tumour", "normal"))
-        self.assertEqual(value.sample_ids, ("tumour", "normal"))
-        self.assertEqual(value.sample_count, 2)
-
-    def test_header_rejects_reordered_sample_ids(self):
-        with self.assertRaisesRegex(ModelValidationError, "sample_ids_must_match_header_column_order"):
-            VCFHeader(
-                fileformat="VCFv4.5",
-                raw_lines=(b"header\n",),
-                columns=("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", "A", "B"),
-                sample_ids=("B", "A"),
-            )
-
-    def test_header_digest_uses_exact_raw_lines(self):
-        value = header()
-        self.assertEqual(len(value.digest), 64)
-
-    def test_field_zero_is_present_not_missing(self):
-        zero = VCFFieldValue("DP", "0", ValueState.PRESENT, 0, observed_count=1)
-        missing = VCFFieldValue("DP", ".", ValueState.MISSING)
-        unknown = VCFFieldValue("DP", None, ValueState.UNKNOWN)
-        self.assertEqual(zero.typed_value, 0)
-        self.assertEqual(zero.state, ValueState.PRESENT)
-        self.assertEqual(missing.state, ValueState.MISSING)
-        self.assertEqual(unknown.state, ValueState.UNKNOWN)
-
-    def test_artifact_requires_sha256_and_preserves_size(self):
-        artifact = SourceArtifact(uuid4(), "a" * 64, 0, original_filename="empty.vcf")
-        self.assertEqual(artifact.byte_size, 0)
-        self.assertEqual(artifact.digest, "a" * 64)
-        with self.assertRaisesRegex(ModelValidationError, "artifact_sha256_must_be_lowercase_sha256"):
-            SourceArtifact(uuid4(), "not-a-digest", 4)
-
-
     def test_partial_record_does_not_force_all_alt_projections_to_same_status(self):
         record = self.make_record(status=RecordStatus.PARTIAL)
         alleles = record.allele_projections((RecordStatus.VALID, RecordStatus.UNSUPPORTED))
@@ -292,6 +256,44 @@ class HeaderAndArtifactTests(unittest.TestCase):
         )
         findings = record.validate_against_header(header(definitions=(definition,)))
         self.assertIn("FORMAT_CARDINALITY_MISMATCH", {item.code for item in findings})
+
+class HeaderAndArtifactTests(unittest.TestCase):
+    def test_header_sample_order_is_preserved(self):
+        value = header(samples=("tumour", "normal"))
+        self.assertEqual(value.sample_ids, ("tumour", "normal"))
+        self.assertEqual(value.sample_count, 2)
+
+    def test_header_rejects_reordered_sample_ids(self):
+        with self.assertRaisesRegex(ModelValidationError, "sample_ids_must_match_header_column_order"):
+            VCFHeader(
+                fileformat="VCFv4.5",
+                raw_lines=(b"header\n",),
+                columns=("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", "A", "B"),
+                sample_ids=("B", "A"),
+            )
+
+    def test_header_digest_uses_exact_raw_lines(self):
+        value = header()
+        self.assertEqual(len(value.digest), 64)
+
+    def test_field_zero_is_present_not_missing(self):
+        zero = VCFFieldValue("DP", "0", ValueState.PRESENT, 0, observed_count=1)
+        missing = VCFFieldValue("DP", ".", ValueState.MISSING)
+        unknown = VCFFieldValue("DP", None, ValueState.UNKNOWN)
+        self.assertEqual(zero.typed_value, 0)
+        self.assertEqual(zero.state, ValueState.PRESENT)
+        self.assertEqual(missing.state, ValueState.MISSING)
+        self.assertEqual(unknown.state, ValueState.UNKNOWN)
+
+    def test_artifact_requires_sha256_and_preserves_size(self):
+        artifact = SourceArtifact(uuid4(), "a" * 64, 0, original_filename="empty.vcf")
+        self.assertEqual(artifact.byte_size, 0)
+        self.assertEqual(artifact.digest, "a" * 64)
+        with self.assertRaisesRegex(ModelValidationError, "artifact_sha256_must_be_lowercase_sha256"):
+            SourceArtifact(uuid4(), "not-a-digest", 4)
+
+
+
 
 
 if __name__ == "__main__":
