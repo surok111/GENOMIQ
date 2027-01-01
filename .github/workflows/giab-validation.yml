@@ -1,0 +1,46 @@
+name: GIAB reference dataset validation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/giab-validation.yml"
+      - "scripts/validate_giab_vcf.py"
+      - "src/wes_wgs_ingest/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-giab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install parser runtime dependency
+        run: python -m pip install --disable-pip-version-check "psycopg[binary]>=3.1.0"
+      - name: Download pinned GIAB HG002 datasets
+        run: |
+          set -euo pipefail
+          mkdir -p giab-data
+          BASE="https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG002_NA24385_son"
+          curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
+            "$BASE/NISTv4.2.1/GRCh38/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz" \
+            -o giab-data/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz
+          curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 \
+            "$BASE/CMRG_v1.00/GRCh38/SmallVariant/HG002_GRCh38_CMRG_smallvar_v1.00.vcf.gz" \
+            -o giab-data/HG002_GRCh38_CMRG_smallvar_v1.00.vcf.gz
+          ls -lh giab-data
+      - name: Validate gzip integrity, VCF structure, assembly and SHA-256
+        run: python scripts/validate_giab_vcf.py giab-data
+      - name: Publish validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: giab-reference-validation
+          path: giab-data/giab-validation-report.json
+          if-no-files-found: warn
+          retention-days: 30
