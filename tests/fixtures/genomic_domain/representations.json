@@ -1,0 +1,30 @@
+{
+  "schema_version": "1",
+  "reference": {
+    "assembly_accession": "GCF_000001405.40",
+    "assembly_name": "GRCh38",
+    "sequence_accession": "NC_000001.11",
+    "sequence_version": "11"
+  },
+  "valid_payload_examples": {
+    "SNV": {"sequence_accession": "NC_000001.11", "start0": 10, "deleted_sequence": "A", "inserted_sequence": "G"},
+    "SMALL_INDEL": {"sequence_accession": "NC_000001.11", "start0": 10, "deleted_sequence": "A", "inserted_sequence": "AT"},
+    "MNV": {"sequence_accession": "NC_000001.11", "start0": 10, "deleted_sequence": "AC", "inserted_sequence": "GT"},
+    "SV": {"event_type": "DELETION", "breakends": [{"sequence_accession": "NC_000001.11", "position0": 10, "orientation": "FORWARD"}, {"sequence_accession": "NC_000001.11", "position0": 20, "orientation": "REVERSE"}]},
+    "CNV": {"sequence_accession": "NC_000001.11", "start0": 10, "end0": 20, "copy_number": 2.0, "method": "read_depth"},
+    "REPEAT_EXPANSION": {"sequence_accession": "NC_000001.11", "start0": 10, "end0": 20, "motif": "CAG", "count_semantics": "repeat_units"},
+    "HAPLOTYPE": {"component_object_ids": ["00000000-0000-0000-0000-000000000001"], "phase_status": "PHASED"},
+    "GENE": {"accession": "HGNC:1100", "symbol": "BRCA1"},
+    "GENOMIC_REGION": {"sequence_accession": "NC_000001.11", "start0": 10, "end0": 20, "region_kind": "enhancer"},
+    "TRANSCRIPT": {"accession": "NM_007294", "version": "4", "gene_object_id": "00000000-0000-0000-0000-000000000002"},
+    "PROTEIN": {"accession": "NP_009225", "version": "3", "transcript_object_id": "00000000-0000-0000-0000-000000000003"}
+  },
+  "invalid_examples": [
+    {"object_type": "SNV", "reason": "two_base_allele"},
+    {"object_type": "MNV", "reason": "unequal_allele_lengths"},
+    {"object_type": "SMALL_INDEL", "reason": "equal_allele_lengths"},
+    {"object_type": "SV", "reason": "no_breakend_or_interval"},
+    {"object_type": "HAPLOTYPE", "reason": "no_components"},
+    {"object_type": "PROTEIN", "reason": "no_parent_reference"}
+  ]
+}

@@ -33,6 +33,7 @@ from wes_wgs_ingest.reference_resources import open_registered_reference
 from wes_wgs_ingest.sequence_normalize import normalize
 from wes_wgs_ingest.validate import register_reference_release
 from wes_wgs_schema.migrate import upgrade
+from workspace_store import WorkspaceStore
 
 
 def response(edit, **changes):
@@ -249,6 +250,7 @@ class AnnotationTest(unittest.TestCase):
             r = requests.Response()
             r.status_code = code
             r._content = data
+            r._content_consumed = True
             r.headers["Retry-After"] = "0"
             return r
         versions = [reply(b'{"releases":[116]}'), reply(b'{"release":116}')]
@@ -536,3 +538,138 @@ class AnnotationTest(unittest.TestCase):
             self.assertEqual(blocked["output"]["reason"], "vep_binding_mismatch")
         remote = self.run_one(replace(self.artifact, raw=json.dumps(row).encode()))
         self.assertEqual(remote["status"], "FAILED")
+
+    def test_migration_0010_upgrades_postgresql_16_from_0009(self):
+        admin = test_database_url()
+        host, port, _ = database_identity(admin)
+        if host != "loopback" or port == "5432":
+            raise AssertionError("requires dedicated PostgreSQL 16 test cluster")
+        name = "test_annotation_upgrade_" + uuid.uuid4().hex
+        url = urlsplit(admin)._replace(path="/" + name).geturl()
+        with psycopg.connect(admin, autocommit=True) as control:
+            control.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            with psycopg.connect(url) as conn:
+                self.assertEqual(conn.info.server_version // 10000, 16)
+                applied = upgrade(conn, target="0009_annotation")
+                self.assertEqual(applied[-1], "0009_annotation")
+                self.assertEqual(
+                    conn.execute("SELECT to_regclass('wes_wgs.annotation_run')").fetchone()[0],
+                    "wes_wgs.annotation_run",
+                )
+                added = upgrade(conn)
+                self.assertEqual(added, ["0010_annotation_requests"])
+                self.assertEqual(upgrade(conn), [])
+                for table in ("annotation_request", "annotation_request_event", "annotation_evidence"):
+                    self.assertIsNotNone(
+                        conn.execute("SELECT to_regclass(%s)", ("wes_wgs." + table,)).fetchone()[0]
+                    )
+                self.assertEqual(
+                    conn.execute("SELECT version FROM wes_wgs.schema_migration ORDER BY version DESC LIMIT 1").fetchone()[0],
+                    "0010_annotation_requests",
+                )
+        finally:
+            with psycopg.connect(admin, autocommit=True) as control:
+                control.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
+    def test_gateway_startup_recovers_pending_requests(self):
+        rid = service.submit(self.conn, object_type="CNV", key="gateway-startup-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        from gateway.app.api.annotations import recover_pending
+        with patch.dict(os.environ, {"WES_WGS_DATABASE_URL": self.url}):
+            self.assertEqual(recover_pending(), 1)
+        state = service.status(self.conn, rid)
+        self.assertEqual(state["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in state["events"]],
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
+
+    def test_recovery_after_executor_connection_restart(self):
+        rid = service.submit(self.conn, object_type="CNV", key="restart-recovery")
+        self.conn.execute(
+            "INSERT INTO wes_wgs.annotation_request_event(request_id,attempt,phase) VALUES (%s,1,1)",
+            (rid,),
+        )
+        self.conn.close()
+        with psycopg.connect(self.url, autocommit=True) as restarted:
+            recovered = service.execute(restarted, rid)
+            events = service.status(restarted, rid)["events"]
+        self.assertEqual(recovered["status"], "UNSUPPORTED")
+        self.assertEqual([(e["attempt"], e["status"], e["error"]) for e in events],
+                         [(1, "RUNNING", None), (1, "FAILED", "interrupted"),
+                          (2, "RUNNING", None), (2, "UNSUPPORTED", "unsupported_object_type")])
+
+
+    def test_synthetic_small_and_medium_batches_through_workspace_export(self):
+        """Exercise 5- and 30-variant synthetic batches through annotation, provenance and export."""
+        bases = self.reader.read("chr1", 0, 10)
+        variants = []
+        for position, reference_base in enumerate(bases):
+            for alternate_base in "ACGT":
+                if alternate_base != reference_base:
+                    variants.append((position, reference_base, alternate_base))
+
+        def execute_batch(batch):
+            records = []
+            for position, ref_base, alt_base in batch:
+                outcome = self.normalized(position, ref_base, alt_base)
+                artifact = response(outcome.result_edit)
+                result = annotate(self.conn, outcome, self.reader, artifact=artifact)
+                self.assertEqual(result["status"], "COMPLETED", result)
+                restored = query(self.conn, result["run_id"])
+                self.assertEqual(restored["manifest"]["source"]["release"], "fixture.1")
+                self.assertEqual(
+                    restored["manifest"]["source"]["sha256"],
+                    hashlib.sha256(artifact.raw).hexdigest(),
+                )
+                self.assertEqual(restored["output"]["transcripts"][0]["consequence_terms"],
+                                 ["missense_variant"])
+                self.assertEqual(len(restored["assertions"]), 2)
+                records.append(restored)
+            return records
+
+        small = execute_batch(variants[:5])
+        medium = execute_batch(variants)
+        self.assertEqual((len(small), len(medium)), (5, 30))
+        self.assertEqual(len({item["run_id"] for item in medium}), 30)
+        self.assertTrue(any(
+            observation["state"] == "ZERO"
+            for result in medium
+            for observation in result["output"]["observations"]
+        ), "the medium batch must preserve at least one numeric zero as typed ZERO")
+
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = WorkspaceStore(Path(folder) / "workspace.sqlite3")
+            project_id = workspace.create_project("Synthetic annotation battlefield")
+            operation_id = workspace.create_operation(
+                "annotation-engine", "annotation/2",
+                {"provider": "synthetic Ensembl VEP fixture", "reference": "tiny-release"},
+            )
+            workspace_run_id = workspace.create_run(project_id, operation_id)
+            workspace.transition_run(workspace_run_id, "READY")
+            workspace.transition_run(workspace_run_id, "RUNNING")
+            result_set_id = workspace.create_result_set(
+                workspace_run_id, schema_version="genomiq-annotation-battlefield-v1"
+            )
+            for ordinal, item in enumerate(medium):
+                workspace.add_result_item(
+                    result_set_id, ordinal, item["output"],
+                    provenance={
+                        "annotation_run_id": item["run_id"],
+                        "semantic_key": item["semantic_key"],
+                        "artifact_id": item["artifact_id"],
+                        "source": item["manifest"]["source"],
+                        "manifest_digest": item["manifest"]["output_sha256"],
+                    },
+                )
+            workspace.transition_run(workspace_run_id, "SUCCEEDED")
+            exported = json.loads(workspace.export_json(result_set_id))
+            tsv = workspace.export_tsv(result_set_id)
+            self.assertEqual(len(exported["items"]), 30)
+            self.assertEqual(len({row["provenance"]["annotation_run_id"]
+                                  for row in exported["items"]}), 30)
+            self.assertIn("provenance_json", tsv.splitlines()[0])
+            self.assertEqual(len(tsv.splitlines()), 31)

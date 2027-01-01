@@ -9,6 +9,7 @@ import requests
 
 ROOT = "https://rest.ensembl.org"
 ADAPTER = "ensembl-vep-region/2"
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 RIGHTS = {
     "terms": "https://www.ensembl.org/info/about/legal/disclaimer.html",
     "attribution": "Ensembl / EMBL-EBI; check third-party attribution separately",
@@ -65,20 +66,26 @@ def _request(url):
         def get(endpoint):
             for attempt in range(3):
                 try:
-                    response = session.get(endpoint, timeout=(5, 40), allow_redirects=False)
+                    response = session.get(endpoint, timeout=(5, 40), allow_redirects=False, stream=True)
                 except (requests.Timeout, requests.ConnectionError):
                     if attempt == 2:
                         raise
                     time.sleep(2**attempt)
                     continue
                 if response.is_redirect:
+                    response.close()
                     raise Mismatch("unexpected_redirect")
                 if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
                     delay = response.headers.get("Retry-After", str(2**attempt))
                     if delay.isdigit() and int(delay) <= 10:
+                        response.close()
                         time.sleep(int(delay))
                         continue
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError:
+                    response.close()
+                    raise
                 return response
 
         def versions():
@@ -92,7 +99,29 @@ def _request(url):
         if url is None:
             return dict(release=before[0], software=before[1], cache="UNKNOWN")
         response = get(url)
-        data = response.content
+        length = response.headers.get("Content-Length")
+        if length and length.isdigit() and int(length) > MAX_RESPONSE_BYTES:
+            response.close()
+            raise Mismatch("provider_response_too_large")
+        try:
+            if response.raw is None:
+                # Lightweight response fixtures may provide only an in-memory body.
+                data = response.content
+                if len(data) > MAX_RESPONSE_BYTES:
+                    raise Mismatch("provider_response_too_large")
+            else:
+                chunks = []
+                size = 0
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > MAX_RESPONSE_BYTES:
+                        raise Mismatch("provider_response_too_large")
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+        finally:
+            response.close()
         received = datetime.now(timezone.utc)
         metadata = {
             "http_status": response.status_code, "content_type": response.headers.get("Content-Type"),
