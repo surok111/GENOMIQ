@@ -145,14 +145,14 @@ def ingest_vcf(
                         inspection.content_sha256, inspection.byte_size
                     ):
                         raise _source_changed()
-                    if extraction.record_count != inspection.source_record_count:
+                    reused = reused or extraction.reused
+                    extraction_id = extraction.source_extraction_id
+                    interrupted = extraction.extraction_status == "failed"
+                    if not interrupted and extraction.record_count != inspection.source_record_count:
                         raise IngestError(
                             "INGEST_SOURCE_RECORD_MISMATCH",
                             "The extracted source record count does not match the inspected file.",
                         )
-                    reused = reused or extraction.reused
-                    extraction_id = extraction.source_extraction_id
-                    interrupted = extraction.extraction_status == "failed"
                     if not interrupted and extraction.record_count == 0 and (
                         "VCF_NO_DATA_RECORDS" in inspection.codes()
                     ):
