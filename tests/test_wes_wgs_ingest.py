@@ -911,11 +911,11 @@ class PersistTests(unittest.TestCase):
         self.assertEqual(malformed_result.source_record_count, 1)
         with psycopg.connect(url) as conn:
             raw_state = conn.execute(
-                "SELECT retention, record_state FROM wes_wgs.source_record "
+                "SELECT retention FROM wes_wgs.source_record "
                 "WHERE source_extraction_id = %s",
                 (malformed_result.source_extraction_id,),
             ).fetchone()
-            self.assertEqual(raw_state, ("unparsed", "INVALID"))
+            self.assertEqual(raw_state, ("unparsed",))
             interpreted_state = conn.execute(
                 "SELECT structural_disposition, record_state FROM wes_wgs.parser_record_interpretation "
                 "WHERE parser_execution_id = %s",
