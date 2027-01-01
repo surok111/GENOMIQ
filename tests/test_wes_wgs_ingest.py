@@ -898,11 +898,11 @@ class PersistTests(unittest.TestCase):
             self.assertEqual(disposition, ("unparsed", "NOT_ASSESSED"))
 
         malformed_multi = _write(
-            "##fileformat=VCFv4.2\\n"
-            "##reference=GRCh38\\n"
-            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\\n'
-            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tS1\\tS2\\n"
-            "chr1\\t510\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\n"
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+            "chr1\t510\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
         )
         self.addCleanup(malformed_multi.unlink, missing_ok=True)
         malformed_result = ingest_vcf(malformed_multi, germline="true", database_url=url)
