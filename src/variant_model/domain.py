@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from hashlib import sha256
-from math import comb
+from math import comb, isfinite
 from typing import TypeAlias
 from uuid import UUID
 
@@ -94,6 +94,21 @@ def _utc(value: datetime, name: str) -> None:
         raise ModelValidationError(f"{name}_must_be_timezone_aware")
 
 
+def _tuple(value: object, name: str) -> None:
+    if not isinstance(value, tuple):
+        raise ModelValidationError(f"{name}_must_be_immutable_tuple")
+
+
+def _value_count(value: "VCFFieldValue") -> int | None:
+    if value.observed_count is not None:
+        return value.observed_count
+    if value.state != ValueState.PRESENT:
+        return None
+    if isinstance(value.typed_value, tuple):
+        return len(value.typed_value)
+    return 1
+
+
 @dataclass(frozen=True, slots=True)
 class SourceArtifact:
     """Identity/metadata for immutable original bytes stored outside this model."""
@@ -128,6 +143,8 @@ class NumberSpec:
 
     def __post_init__(self) -> None:
         _nonempty(self.raw, "number_raw")
+        if not isinstance(self.kind, NumberKind):
+            raise ModelValidationError("number_kind_invalid")
         if self.kind == NumberKind.FIXED:
             _nonnegative(self.count, "number_count")
             if self.raw != str(self.count):
@@ -139,7 +156,7 @@ class NumberSpec:
     def from_token(cls, token: str) -> "NumberSpec":
         if not isinstance(token, str) or not token:
             return cls(str(token), NumberKind.UNKNOWN)
-        if token.isdigit():
+        if token.isascii() and token.isdecimal():
             return cls(token, NumberKind.FIXED, int(token))
         kinds = {
             "A": NumberKind.A,
@@ -181,10 +198,17 @@ class HeaderFieldDefinition:
     attributes: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
+        if not isinstance(self.kind, HeaderFieldKind):
+            raise ModelValidationError("header_field_kind_invalid")
         _nonempty(self.field_id, "header_field_id")
         if not isinstance(self.raw_declaration, bytes):
             raise ModelValidationError("raw_declaration_must_be_bytes")
         _nonnegative(self.source_order, "source_order")
+        _tuple(self.attributes, "header_attributes")
+        if any(not isinstance(item, tuple) or len(item) != 2
+               or not isinstance(item[0], str) or not isinstance(item[1], str)
+               for item in self.attributes):
+            raise ModelValidationError("header_attributes_must_be_string_pairs")
         keys = [key for key, _ in self.attributes]
         if len(keys) != len(set(keys)):
             raise ModelValidationError("duplicate_header_attribute_key")
@@ -202,6 +226,11 @@ class VCFHeader:
 
     def __post_init__(self) -> None:
         _nonempty(self.fileformat, "fileformat")
+        for value, name in ((self.raw_lines, "header_raw_lines"),
+                            (self.columns, "header_columns"),
+                            (self.sample_ids, "header_sample_ids"),
+                            (self.definitions, "header_definitions")):
+            _tuple(value, name)
         if not self.raw_lines or any(not isinstance(line, bytes) for line in self.raw_lines):
             raise ModelValidationError("header_raw_lines_required_as_bytes")
         if len(self.columns) < 8:
@@ -252,6 +281,8 @@ class Diagnostic:
     def __post_init__(self) -> None:
         _nonempty(self.code, "diagnostic_code")
         _nonempty(self.message, "diagnostic_message")
+        if not isinstance(self.severity, DiagnosticSeverity) or not isinstance(self.scope, DiagnosticScope):
+            raise ModelValidationError("diagnostic_classification_invalid")
         if self.record_index is not None:
             _nonnegative(self.record_index, "record_index", minimum=1)
         if self.line_number is not None:
@@ -272,12 +303,19 @@ class VCFFieldValue:
 
     def __post_init__(self) -> None:
         _nonempty(self.field_id, "field_id")
+        if not isinstance(self.state, ValueState):
+            raise ModelValidationError("field_value_state_invalid")
+        if self.raw_value is not None and not isinstance(self.raw_value, str):
+            raise ModelValidationError("raw_field_value_must_be_string")
         if self.observed_count is not None:
             _nonnegative(self.observed_count, "observed_count")
         if self.state != ValueState.PRESENT and self.typed_value is not None:
             raise ModelValidationError("non_present_field_cannot_have_typed_value")
-        if isinstance(self.typed_value, float) and self.typed_value != self.typed_value:
-            raise ModelValidationError("nan_typed_value_not_allowed")
+        values = self.typed_value if isinstance(self.typed_value, tuple) else (self.typed_value,)
+        if any(isinstance(item, float) and not isfinite(item) for item in values):
+            raise ModelValidationError("non_finite_typed_value_not_allowed")
+        if any(item is not None and type(item) not in (str, int, float, bool) for item in values):
+            raise ModelValidationError("typed_value_must_be_scalar_or_tuple_of_scalars")
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +330,10 @@ class GenotypeCall:
 
     def __post_init__(self) -> None:
         _nonempty(self.sample_id, "sample_id")
+        _tuple(self.allele_indices, "gt_allele_indices")
+        _tuple(self.separators, "gt_separators")
+        if self.phase_set is not None:
+            _nonempty(self.phase_set, "phase_set")
         if self.raw_gt is None:
             if self.allele_indices or self.separators:
                 raise ModelValidationError("missing_gt_cannot_have_allele_indexes")
@@ -351,6 +393,9 @@ class SampleCall:
 
     def __post_init__(self) -> None:
         _nonempty(self.sample_id, "sample_id")
+        if not isinstance(self.raw_column, str):
+            raise ModelValidationError("raw_sample_column_must_be_string")
+        _tuple(self.format_values, "sample_format_values")
         if self.genotype is not None and self.genotype.sample_id != self.sample_id:
             raise ModelValidationError("sample_genotype_identity_mismatch")
         keys = [item.field_id for item in self.format_values]
@@ -371,6 +416,8 @@ class VariantAllele:
     def __post_init__(self) -> None:
         _nonnegative(self.alt_index, "alt_index", minimum=1)
         _nonempty(self.alt, "alt")
+        if not isinstance(self.state, RecordStatus):
+            raise ModelValidationError("allele_state_invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,6 +445,13 @@ class SourceVariantRecord:
     def __post_init__(self) -> None:
         _nonnegative(self.record_index, "record_index", minimum=1)
         _nonnegative(self.line_number, "line_number", minimum=1)
+        for value, name in ((self.raw_fields, "record_raw_fields"),
+                            (self.alt_tokens, "record_alt_tokens"),
+                            (self.info_values, "record_info_values"),
+                            (self.format_keys, "record_format_keys"),
+                            (self.sample_calls, "record_sample_calls"),
+                            (self.diagnostics, "record_diagnostics")):
+            _tuple(value, name)
         if not isinstance(self.raw_line, bytes):
             raise ModelValidationError("raw_line_must_be_bytes")
         if any(not isinstance(item, str) for item in self.raw_fields):
@@ -412,6 +466,10 @@ class SourceVariantRecord:
             raise ModelValidationError("alt_tokens_require_raw_alt")
         if self.alt_raw == "." and self.alt_tokens:
             raise ModelValidationError("reference_block_or_sites_only_alt_has_no_alt_projection")
+        if self.alt_raw not in (None, ".") and tuple(self.alt_raw.split(",")) != self.alt_tokens:
+            raise ModelValidationError("alt_tokens_must_match_original_alt_field")
+        if not isinstance(self.status, RecordStatus):
+            raise ModelValidationError("record_status_invalid")
         if len(set(self.format_keys)) != len(self.format_keys):
             raise ModelValidationError("duplicate_format_key")
         if len({item.sample_id for item in self.sample_calls}) != len(self.sample_calls):
@@ -419,16 +477,22 @@ class SourceVariantRecord:
         if len({item.field_id for item in self.info_values}) != len(self.info_values):
             raise ModelValidationError("duplicate_info_field")
 
-    def allele_projections(self) -> tuple[VariantAllele, ...]:
-        """Create one linked ALT projection per original ALT without renumbering."""
+    def allele_projections(
+        self, states: tuple[RecordStatus, ...] | None = None
+    ) -> tuple[VariantAllele, ...]:
+        """Create linked ALT projections without inheriting record-wide failure."""
         if self.alt_raw == ".":
             return ()
+        _states = states if states is not None else (RecordStatus.NOT_ASSESSED,) * len(self.alt_tokens)
+        _tuple(_states, "allele_projection_states")
+        if len(_states) != len(self.alt_tokens):
+            raise ModelValidationError("allele_projection_state_count_mismatch")
         return tuple(
             VariantAllele(
                 record_id=self.record_id,
                 alt_index=index,
                 alt=alt,
-                state=self.status,
+                state=_states[index - 1],
             )
             for index, alt in enumerate(self.alt_tokens, start=1)
         )
@@ -457,7 +521,11 @@ class SourceVariantRecord:
                 line_number=self.line_number,
                 processing_impact="Sample-specific values cannot be safely bound to header identities.",
             ))
-        declared_format = {item.field_id for item in header.definitions if item.kind == HeaderFieldKind.FORMAT}
+        format_definitions = {
+            item.field_id: header.definitions_for(HeaderFieldKind.FORMAT, item.field_id)
+            for item in header.definitions if item.kind == HeaderFieldKind.FORMAT
+        }
+        declared_format = set(format_definitions)
         for field_id in self.format_keys:
             if field_id not in declared_format:
                 findings.append(Diagnostic(
@@ -470,7 +538,11 @@ class SourceVariantRecord:
                     field_id=field_id,
                     processing_impact="Field is preserved but must not receive invented semantics.",
                 ))
-        declared_info = {item.field_id for item in header.definitions if item.kind == HeaderFieldKind.INFO}
+        info_definitions = {
+            item.field_id: header.definitions_for(HeaderFieldKind.INFO, item.field_id)
+            for item in header.definitions if item.kind == HeaderFieldKind.INFO
+        }
+        declared_info = set(info_definitions)
         for value in self.info_values:
             if value.field_id not in declared_info:
                 findings.append(Diagnostic(
@@ -484,9 +556,72 @@ class SourceVariantRecord:
                     raw_value=value.raw_value,
                     processing_impact="Field is preserved but must not receive invented semantics.",
                 ))
+                continue
+            definitions = info_definitions[value.field_id]
+            if len(definitions) > 1:
+                findings.append(Diagnostic(
+                    code="HEADER_INFO_DEFINITION_AMBIGUOUS",
+                    severity=DiagnosticSeverity.ERROR,
+                    scope=DiagnosticScope.FIELD,
+                    message="INFO field has multiple header declarations.",
+                    record_index=self.record_index,
+                    line_number=self.line_number,
+                    field_id=value.field_id,
+                    processing_impact="The field declaration cannot be selected safely.",
+                ))
+                continue
+            number = definitions[0].number
+            observed = _value_count(value)
+            expected = number.expected_count(alt_count=len(self.alt_tokens)) if number else None
+            if expected is not None and observed is not None and expected != observed:
+                findings.append(Diagnostic(
+                    code="INFO_CARDINALITY_MISMATCH",
+                    severity=DiagnosticSeverity.ERROR,
+                    scope=DiagnosticScope.FIELD,
+                    message="INFO value count does not match its declared Number.",
+                    record_index=self.record_index,
+                    line_number=self.line_number,
+                    field_id=value.field_id,
+                    raw_value=value.raw_value,
+                    processing_impact="This field must not be projected or interpreted as schema-conformant.",
+                ))
         for sample in self.sample_calls:
             if sample.genotype is not None:
                 findings.extend(sample.genotype.validate_alt_count(len(self.alt_tokens)))
+            for value in sample.format_values:
+                definitions = header.definitions_for(HeaderFieldKind.FORMAT, value.field_id)
+                if not definitions:
+                    continue
+                if len(definitions) > 1:
+                    findings.append(Diagnostic(
+                        code="HEADER_FORMAT_DEFINITION_AMBIGUOUS",
+                        severity=DiagnosticSeverity.ERROR,
+                        scope=DiagnosticScope.FIELD,
+                        message="FORMAT field has multiple header declarations.",
+                        record_index=self.record_index,
+                        line_number=self.line_number,
+                        sample_id=sample.sample_id,
+                        field_id=value.field_id,
+                        processing_impact="The field declaration cannot be selected safely.",
+                    ))
+                    continue
+                number = definitions[0].number
+                observed = _value_count(value)
+                ploidy = sample.genotype.ploidy if sample.genotype is not None else None
+                expected = number.expected_count(alt_count=len(self.alt_tokens), ploidy=ploidy) if number else None
+                if expected is not None and observed is not None and expected != observed:
+                    findings.append(Diagnostic(
+                        code="FORMAT_CARDINALITY_MISMATCH",
+                        severity=DiagnosticSeverity.ERROR,
+                        scope=DiagnosticScope.FIELD,
+                        message="FORMAT value count does not match its declared Number and genotype ploidy.",
+                        record_index=self.record_index,
+                        line_number=self.line_number,
+                        sample_id=sample.sample_id,
+                        field_id=value.field_id,
+                        raw_value=value.raw_value,
+                        processing_impact="This sample field must not be projected or interpreted as schema-conformant.",
+                    ))
         return tuple(findings)
 
 
@@ -499,5 +634,5 @@ class ParsedVariantDocument:
     reference_context: ReferenceContext | None = None
 
     def __post_init__(self) -> None:
-        if self.artifact.format_name.upper() != "VCF":
-            raise ModelValidationError("parsed_variant_document_requires_vcf_artifact")
+        if self.artifact.format_name.upper() not in {"VCF", "BCF"}:
+            raise ModelValidationError("parsed_variant_document_requires_vcf_or_bcf_artifact")
