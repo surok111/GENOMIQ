@@ -51,6 +51,8 @@ class IngestResult:
     source_extraction_id: str | None = None
     parser_execution_id: str | None = None
     file_level_rejection_id: str | None = None
+    preservation_only: bool = False
+    sample_count: int = 0
 
     def codes(self) -> list[str]:
         return [item.code for item in self.findings]
@@ -190,6 +192,8 @@ def ingest_vcf(
             normalized_allele_count=inspection.normalized_allele_count,
             source_extraction_id=extraction_id, parser_execution_id=execution_id,
             file_level_rejection_id=rejection_id,
+            preservation_only=inspection.preservation_only,
+            sample_count=inspection.sample_count,
         )
     except IngestError:
         raise
