@@ -516,7 +516,7 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
         ).fetchone()
         if header is None:
             raise ParserError("preservation-only extraction has no retained #CHROM header")
-        expected_columns = len(header[0].split("\\t"))
+        expected_columns = len(header[0].split("\t"))
         if expected_columns < 8:
             raise ParserError("preservation-only extraction has an invalid #CHROM header")
         record_count = 0
@@ -531,11 +531,11 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
                 (execution.source_extraction_id,),
             )
             for row in cursor:
-                fields = row[1].split("\\t")
+                fields = row[1].split("\t")
                 state = "INVALID"
                 if (
                     len(fields) == expected_columns
-                    and not row[1].endswith("\\t")
+                    and not row[1].endswith("\t")
                     and fields[0] != ""
                     and vcf_integer(fields[1]) is not None
                     and vcf_integer(fields[1]) >= 1
