@@ -213,7 +213,6 @@ class CorpusTests(unittest.TestCase):
     def test_rejected_fixtures(self) -> None:
         cases = {
             "16_gvcf_non_ref_v42.vcf": "VCF_GVCF_UNSUPPORTED",
-            "17_multisample_v42.vcf": "VCF_MULTISAMPLE",
             "19_malformed_columns.vcf": "REC_COLUMNS",
             "20_not_a_vcf.bcf": "VCF_BCF_UNSUPPORTED",
             "21_family.ped": "VCF_PEDIGREE_UNSUPPORTED",
@@ -234,11 +233,18 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(result.records[0].alleles[0].state, "USABLE")
         self.assertEqual(result.records[0].ref_text, "A")
 
-    # Фикстура 17: два образца, парсер не выбирает ни один и не сохраняет записи.
-    def test_multisample_selects_no_sample_and_stores_no_records(self) -> None:
+    # Фикстура 17: оба образца и исходная строка сохраняются без интерпретации.
+    def test_multisample_is_preserved_without_selecting_a_sample(self) -> None:
         result = inspect_vcf(FIXTURES / "17_multisample_v42.vcf")
+        self.assertEqual(result.file_outcome, "BLOCKED")
+        self.assertTrue(result.preservation_only)
+        self.assertEqual(result.sample_count, 2)
         self.assertEqual(result.parsed_records, 0)
-        self.assertEqual(result.records, ())
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.records[0].retention, "unparsed")
+        self.assertEqual(result.records[0].record_state, "NOT_ASSESSED")
+        self.assertEqual(result.records[0].retained_line.split("\\t")[-2:], ["0/1", "0/0"])
+        self.assertIn("VCF_MULTISAMPLE", _codes(result))
 
     # Фикстура 19: оборванная строка остаётся неразобранной, REF и ALT не дописываются.
     def test_malformed_line_invents_no_allele(self) -> None:
@@ -395,8 +401,16 @@ class EdgeTests(unittest.TestCase):
         bom = _write("")
         bom.write_bytes(b"\xef\xbb\xbf##fileformat=VCFv4.2\n")
         self.assertIn("VCF_FILEFORMAT_MISSING", _codes(inspect_vcf(bom)))
-        old = inspect_vcf(_write("##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
-        self.assertEqual(old.file_outcome, "REJECTED")
+        old = inspect_vcf(_write(
+            "##fileformat=VCFv4.1\n##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t1\t.\tA\tG\t.\tPASS\t.\n"
+        ))
+        self.assertEqual(old.file_outcome, "BLOCKED")
+        self.assertTrue(old.preservation_only)
+        self.assertEqual(old.sample_count, 0)
+        self.assertEqual(old.parsed_records, 0)
+        self.assertEqual(old.records[0].retention, "unparsed")
         self.assertIn("VCF_VERSION_UNSUPPORTED", _codes(old))
         self.assertEqual(inspect_vcf(_write("##fileformat=VCFv4.5\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\n")).vcf_version, "4.5")
 
