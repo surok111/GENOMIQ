@@ -249,10 +249,10 @@ class CorpusTests(unittest.TestCase):
 
     def test_preservation_only_still_checks_row_column_shape(self) -> None:
         path = _write(
-            "##fileformat=VCFv4.2\\n"
-            "##reference=GRCh38\\n"
-            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tS1\\tS2\\n"
-            "chr1\\t100\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\n"
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n"
+            "chr1\t100\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
         )
         result = inspect_vcf(path)
         self.assertTrue(result.preservation_only)
