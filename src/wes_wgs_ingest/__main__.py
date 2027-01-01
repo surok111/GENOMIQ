@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
         "byte_size": result.byte_size,
         "vcf_version": result.vcf_version,
         "declared_build": result.declared_build,
+        "preservation_only": result.preservation_only,
+        "sample_count": result.sample_count,
         "parsed_records": result.parsed_records,
         "allele_count": result.allele_count,
         "reused_artifact": result.reused_artifact,
