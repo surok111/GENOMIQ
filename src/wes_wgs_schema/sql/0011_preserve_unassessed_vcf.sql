@@ -18,7 +18,7 @@ ALTER TABLE wes_wgs.parser_execution
 CREATE OR REPLACE FUNCTION wes_wgs.parser_execution_coverage()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $preservation$
 DECLARE
     extraction_status TEXT;
     record_count INTEGER;
@@ -121,7 +121,7 @@ BEGIN
     END IF;
     RETURN NULL;
 END;
-$;
+$preservation$;
 
 CREATE TABLE wes_wgs.source_header_line (
     source_header_line_id UUID PRIMARY KEY,
