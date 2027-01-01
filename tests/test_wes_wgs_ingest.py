@@ -897,6 +897,32 @@ class PersistTests(unittest.TestCase):
             ).fetchone()
             self.assertEqual(disposition, ("unparsed", "NOT_ASSESSED"))
 
+        malformed_multi = _write(
+            "##fileformat=VCFv4.2\\n"
+            "##reference=GRCh38\\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\\n'
+            "#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tS1\\tS2\\n"
+            "chr1\\t510\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0/1\\n"
+        )
+        self.addCleanup(malformed_multi.unlink, missing_ok=True)
+        malformed_result = ingest_vcf(malformed_multi, germline="true", database_url=url)
+        self.assertEqual(malformed_result.file_outcome, "REJECTED")
+        self.assertTrue(malformed_result.preservation_only)
+        self.assertEqual(malformed_result.source_record_count, 1)
+        with psycopg.connect(url) as conn:
+            raw_state = conn.execute(
+                "SELECT retention, record_state FROM wes_wgs.source_record "
+                "WHERE source_extraction_id = %s",
+                (malformed_result.source_extraction_id,),
+            ).fetchone()
+            self.assertEqual(raw_state, ("unparsed", "INVALID"))
+            interpreted_state = conn.execute(
+                "SELECT structural_disposition, record_state FROM wes_wgs.parser_record_interpretation "
+                "WHERE parser_execution_id = %s",
+                (malformed_result.parser_execution_id,),
+            ).fetchone()
+            self.assertEqual(interpreted_state, ("unparsed", "INVALID"))
+
         legacy = _write(
             "##fileformat=VCFv4.1\n##reference=GRCh38\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
