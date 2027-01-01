@@ -510,7 +510,7 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
             """
             SELECT line_text
             FROM wes_wgs.source_header_line
-            WHERE source_extraction_id = %s AND line_text LIKE '#CHROM%'
+            WHERE source_extraction_id = %s AND left(line_text, 6) = '#CHROM'
             """,
             (execution.source_extraction_id,),
         ).fetchone()
