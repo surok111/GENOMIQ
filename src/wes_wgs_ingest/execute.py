@@ -496,6 +496,51 @@ def _insert_execution(
 
 
 def _write_interpretations(conn, execution: ParserExecution, inspection: Inspection) -> tuple[int, int]:
+    if inspection.preservation_only:
+        if conn.execute(
+            "SELECT count(*) FROM wes_wgs.source_allele AS allele "
+            "JOIN wes_wgs.source_record AS record USING (source_record_id) "
+            "WHERE record.source_extraction_id = %s",
+            (execution.source_extraction_id,),
+        ).fetchone()[0]:
+            raise ParserError("preservation-only extraction must not create source alleles")
+        record_count = 0
+        with conn.cursor(name="preserved_source_records") as cursor:
+            cursor.execute(
+                """
+                SELECT source_record_id
+                FROM wes_wgs.source_record
+                WHERE source_extraction_id = %s AND retention = 'unparsed'
+                ORDER BY line_number
+                """,
+                (execution.source_extraction_id,),
+            )
+            for row in cursor:
+                insert_record_interpretation(
+                    conn,
+                    RecordInterpretation(
+                        execution.parser_execution_id,
+                        str(row[0]),
+                        execution.analysis_id,
+                        execution.source_artifact_id,
+                        execution.source_extraction_id,
+                        "unparsed",
+                        "NOT_ASSESSED",
+                        "absent",
+                        "MISSING",
+                        None,
+                        False,
+                        (),
+                    ),
+                )
+                record_count += 1
+        source_count = conn.execute(
+            "SELECT count(*) FROM wes_wgs.source_record WHERE source_extraction_id = %s",
+            (execution.source_extraction_id,),
+        ).fetchone()[0]
+        if record_count != source_count:
+            raise ParserError("preservation-only source records are not all unparsed")
+        return record_count, 0
     records = conn.execute(
         """
         SELECT source_record_id, line_number, retention
@@ -516,35 +561,6 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
         """,
         (execution.source_extraction_id,),
     ).fetchall()
-    if inspection.preservation_only:
-        if conn.execute(
-            "SELECT count(*) FROM wes_wgs.source_allele AS allele "
-            "JOIN wes_wgs.source_record AS record USING (source_record_id) "
-            "WHERE record.source_extraction_id = %s",
-            (execution.source_extraction_id,),
-        ).fetchone()[0]:
-            raise ParserError("preservation-only extraction must not create source alleles")
-        for row in records:
-            if row[2] != "unparsed":
-                raise ParserError("preservation-only extraction contains an interpreted source record")
-            insert_record_interpretation(
-                conn,
-                RecordInterpretation(
-                    execution.parser_execution_id,
-                    str(row[0]),
-                    execution.analysis_id,
-                    execution.source_artifact_id,
-                    execution.source_extraction_id,
-                    "unparsed",
-                    "NOT_ASSESSED",
-                    "absent",
-                    "MISSING",
-                    None,
-                    False,
-                    (),
-                ),
-            )
-        return len(records), 0
     views = {view.line_number: view for view in inspection.records}
     if set(views) != {int(row[1]) for row in records}:
         raise ParserError("the sealed extraction records do not match the parsed line numbers")
