@@ -38,6 +38,7 @@ from wes_wgs_ingest.parse import (
     CONTRACT_VERSION,
     ParseSession,
     fingerprint,
+    vcf_integer,
 )
 from wes_wgs_schema.repository import (
     AlleleInterpretation,
@@ -505,11 +506,24 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
             (execution.source_extraction_id,),
         ).fetchone()[0]:
             raise ParserError("preservation-only extraction must not create source alleles")
+        header = conn.execute(
+            """
+            SELECT line_text
+            FROM wes_wgs.source_header_line
+            WHERE source_extraction_id = %s AND line_text LIKE '#CHROM%'
+            """,
+            (execution.source_extraction_id,),
+        ).fetchone()
+        if header is None:
+            raise ParserError("preservation-only extraction has no retained #CHROM header")
+        expected_columns = len(header[0].split("\\t"))
+        if expected_columns < 8:
+            raise ParserError("preservation-only extraction has an invalid #CHROM header")
         record_count = 0
         with conn.cursor(name="preserved_source_records") as cursor:
             cursor.execute(
                 """
-                SELECT source_record_id, record_state
+                SELECT source_record_id, retained_line
                 FROM wes_wgs.source_record
                 WHERE source_extraction_id = %s AND retention = 'unparsed'
                 ORDER BY line_number
@@ -517,6 +531,18 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
                 (execution.source_extraction_id,),
             )
             for row in cursor:
+                fields = row[1].split("\\t")
+                state = "INVALID"
+                if (
+                    len(fields) == expected_columns
+                    and not row[1].endswith("\\t")
+                    and fields[0] != ""
+                    and vcf_integer(fields[1]) is not None
+                    and vcf_integer(fields[1]) >= 1
+                    and fields[3] != ""
+                    and fields[4] != ""
+                ):
+                    state = "NOT_ASSESSED"
                 insert_record_interpretation(
                     conn,
                     RecordInterpretation(
@@ -526,7 +552,7 @@ def _write_interpretations(conn, execution: ParserExecution, inspection: Inspect
                         execution.source_artifact_id,
                         execution.source_extraction_id,
                         "unparsed",
-                        row[1],
+                        state,
                         "absent",
                         "MISSING",
                         None,
