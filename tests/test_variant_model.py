@@ -4,7 +4,6 @@ import unittest
 from dataclasses import FrozenInstanceError
 from uuid import uuid4
 
-from genomic_domain import ReferenceContext
 from variant_model import (
     DiagnosticScope,
     DiagnosticSeverity,
@@ -21,7 +20,6 @@ from variant_model import (
     ValueState,
     VCFFieldValue,
     VCFHeader,
-    VariantAllele,
 )
 
 
@@ -32,7 +30,7 @@ def header(*, samples: tuple[str, ...] = ("S1",), definitions=()) -> VCFHeader:
     )
     return VCFHeader(
         fileformat="VCFv4.5",
-        raw_lines=(b"##fileformat=VCFv4.5\n", b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"),
+        raw_lines=(b"##fileformat=VCFv4.5\n", ("\t".join(columns) + "\n").encode()),
         columns=columns,
         sample_ids=samples,
         definitions=tuple(definitions),
