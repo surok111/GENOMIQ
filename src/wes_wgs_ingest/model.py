@@ -131,8 +131,8 @@ class Inspection:
     content_sha256: str
     byte_size: int
     parsed_records: int
-    source_record_count: int = 0
-    allele_count: int = 0
+    source_record_count: int
+    allele_count: int
     max_buffer: int
     structural_outcome: str | None = None
     reference_status: str = "not_configured"
