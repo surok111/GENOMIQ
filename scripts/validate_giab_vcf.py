@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Validate downloaded GIAB VCF archives without committing genomic datasets."""
+"""Validate official GIAB VCF archives and exercise GENOMIQ's structural parser."""
 from __future__ import annotations
 
 import gzip
 import hashlib
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -93,18 +92,59 @@ def inspect(path: Path) -> dict:
     }
 
 
+def exercise_genomiq_parser(path: Path, expected_records: int) -> dict:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from wes_wgs_ingest.parse import ParseSession
+
+    # HG002 GIAB is a germline benchmark. This is an explicit test input
+    # assertion, not a biological conclusion made by the parser.
+    session = ParseSession(path, germline="true")
+    session.set_retain_records(False)
+    for _record in session.records():
+        pass
+    result = session.finish()
+    if not result.complete:
+        raise AssertionError("GENOMIQ parser did not complete the CMRG VCF")
+    if result.parsed_records != expected_records:
+        raise AssertionError(
+            f"GENOMIQ parsed {result.parsed_records} records; expected {expected_records}"
+        )
+    if result.vcf_version != "4.2":
+        raise AssertionError(f"GENOMIQ reported unexpected version {result.vcf_version!r}")
+    if result.declared_build != "GRCh38":
+        raise AssertionError(f"GENOMIQ did not resolve GRCh38: {result.declared_build!r}")
+    return {
+        "contract_version": result.contract_version,
+        "complete": result.complete,
+        "file_outcome": result.file_outcome,
+        "structural_outcome": result.structural_outcome,
+        "reference_status": result.reference_status,
+        "normalization_status": result.normalization_status,
+        "analysis_ready": result.analysis_ready,
+        "vcf_version": result.vcf_version,
+        "declared_build": result.declared_build,
+        "parsed_records": result.parsed_records,
+        "allele_count": result.allele_count,
+        "finding_codes": [finding.code for finding in result.findings],
+    }
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else "giab-data")
-    reports = []
-    for name in (
+    names = (
         "HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz",
         "HG002_GRCh38_CMRG_smallvar_v1.00.vcf.gz",
-    ):
+    )
+    reports = []
+    for name in names:
         path = root / name
         if not path.is_file() or path.stat().st_size == 0:
             raise SystemExit(f"missing or empty dataset: {path}")
         reports.append(inspect(path))
-    output = {"datasets": reports}
+
+    cmrg_path = root / names[1]
+    parser_report = exercise_genomiq_parser(cmrg_path, reports[1]["variant_records"])
+    output = {"datasets": reports, "genomiq_parser_cmrg": parser_report}
     (root / "giab-validation-report.json").write_text(
         json.dumps(output, indent=2) + "\n", encoding="utf-8"
     )
