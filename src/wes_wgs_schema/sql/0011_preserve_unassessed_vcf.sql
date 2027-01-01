@@ -25,6 +25,7 @@ CREATE TABLE wes_wgs.source_header_line (
     UNIQUE (source_extraction_id, line_number),
     FOREIGN KEY (source_extraction_id, source_artifact_id)
         REFERENCES wes_wgs.source_extraction (source_extraction_id, source_artifact_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX wes_wgs_source_header_artifact_idx
