@@ -98,13 +98,13 @@ class GenotypeCallTests(unittest.TestCase):
 
 class SourceVariantRecordTests(unittest.TestCase):
     def make_record(self, *, samples=("S1",), alt_raw="C,G", alts=("C", "G"), gt="1/2",
-                    raw_fields=None, status=RecordStatus.VALID):
+                    gt_indices=(1, 2), raw_fields=None, status=RecordStatus.VALID):
         artifact_id = uuid4()
         record_id = uuid4()
         if raw_fields is None:
             raw_fields = ("1", "101", ".", "A", alt_raw, ".", "PASS", ".", "GT", gt)
         sample_calls = tuple(
-            SampleCall(sample, gt, genotype=GenotypeCall(sample, gt, (1, 2), ("/",)))
+            SampleCall(sample, gt, genotype=GenotypeCall(sample, gt, gt_indices, ("/",)))
             for sample in samples
         )
         return SourceVariantRecord(
@@ -135,7 +135,7 @@ class SourceVariantRecordTests(unittest.TestCase):
         self.assertEqual([a.alt for a in record.allele_projections()], ["C", "G"])
 
     def test_out_of_range_gt_is_not_silently_repaired(self):
-        record = self.make_record(gt="0/3")
+        record = self.make_record(gt="0/3", gt_indices=(0, 3))
         findings = record.sample_calls[0].genotype.validate_alt_count(len(record.alt_tokens))
         self.assertEqual(findings[0].code, "GT_ALLELE_INDEX_OUT_OF_RANGE")
 
