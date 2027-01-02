@@ -209,6 +209,12 @@ class HeaderFieldDefinition:
         _nonempty(self.field_id, "header_field_id")
         if not isinstance(self.raw_declaration, bytes):
             raise ModelValidationError("raw_declaration_must_be_bytes")
+        if self.number is not None and not isinstance(self.number, NumberSpec):
+            raise ModelValidationError("header_number_must_be_number_spec")
+        if self.type_token is not None and not isinstance(self.type_token, str):
+            raise ModelValidationError("header_type_token_must_be_string")
+        if self.description is not None and not isinstance(self.description, str):
+            raise ModelValidationError("header_description_must_be_string")
         _nonnegative(self.source_order, "source_order")
         _tuple(self.attributes, "header_attributes")
         if any(not isinstance(item, tuple) or len(item) != 2
