@@ -122,10 +122,16 @@ class SourceArtifact:
     imported_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def __post_init__(self) -> None:
-        if len(self.sha256_hex) != 64 or any(c not in "0123456789abcdef" for c in self.sha256_hex):
+        if not isinstance(self.artifact_id, UUID):
+            raise ModelValidationError("artifact_id_must_be_uuid")
+        if not isinstance(self.sha256_hex, str) or len(self.sha256_hex) != 64 or any(c not in "0123456789abcdef" for c in self.sha256_hex):
             raise ModelValidationError("artifact_sha256_must_be_lowercase_sha256")
         _nonnegative(self.byte_size, "byte_size")
         _nonempty(self.format_name, "format_name")
+        if self.compression is not None and not isinstance(self.compression, str):
+            raise ModelValidationError("artifact_compression_must_be_string")
+        if self.original_filename is not None and not isinstance(self.original_filename, str):
+            raise ModelValidationError("artifact_filename_must_be_string")
         _utc(self.imported_at, "imported_at")
 
     @property
@@ -235,6 +241,8 @@ class VCFHeader:
             raise ModelValidationError("header_raw_lines_required_as_bytes")
         if len(self.columns) < 8:
             raise ModelValidationError("vcf_header_requires_eight_fixed_columns")
+        if any(not isinstance(column, str) or not column for column in self.columns):
+            raise ModelValidationError("vcf_header_columns_must_be_nonempty_strings")
         fixed = ("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO")
         if self.columns[:8] != fixed:
             raise ModelValidationError("vcf_fixed_header_columns_mismatch")
@@ -244,10 +252,16 @@ class VCFHeader:
             if self.columns[8] != "FORMAT":
                 raise ModelValidationError("vcf_format_column_missing")
             expected_samples = self.columns[9:]
+            if not expected_samples:
+                raise ModelValidationError("vcf_format_column_requires_at_least_one_sample")
         if tuple(self.sample_ids) != tuple(expected_samples):
             raise ModelValidationError("sample_ids_must_match_header_column_order")
+        if any(not isinstance(sample_id, str) or not sample_id for sample_id in self.sample_ids):
+            raise ModelValidationError("sample_ids_must_be_nonempty_strings")
         if len(set(self.sample_ids)) != len(self.sample_ids):
             raise ModelValidationError("duplicate_sample_id")
+        if any(not isinstance(item, HeaderFieldDefinition) for item in self.definitions):
+            raise ModelValidationError("header_definitions_must_be_header_field_definitions")
 
     @property
     def sample_count(self) -> int:
@@ -305,6 +319,8 @@ class VCFFieldValue:
         _nonempty(self.field_id, "field_id")
         if not isinstance(self.state, ValueState):
             raise ModelValidationError("field_value_state_invalid")
+        if self.state == ValueState.PRESENT and self.raw_value is None:
+            raise ModelValidationError("present_field_requires_raw_value")
         if self.raw_value is not None and not isinstance(self.raw_value, str):
             raise ModelValidationError("raw_field_value_must_be_string")
         if self.observed_count is not None:
@@ -334,6 +350,10 @@ class GenotypeCall:
         _tuple(self.separators, "gt_separators")
         if self.phase_set is not None:
             _nonempty(self.phase_set, "phase_set")
+        if self.raw_gt is not None and not isinstance(self.raw_gt, str):
+            raise ModelValidationError("raw_gt_must_be_string_or_none")
+        if self.raw_gt == "":
+            raise ModelValidationError("raw_gt_must_not_be_empty")
         if self.raw_gt is None:
             if self.allele_indices or self.separators:
                 raise ModelValidationError("missing_gt_cannot_have_allele_indexes")
@@ -416,6 +436,8 @@ class VariantAllele:
     def __post_init__(self) -> None:
         _nonnegative(self.alt_index, "alt_index", minimum=1)
         _nonempty(self.alt, "alt")
+        if not isinstance(self.record_id, UUID):
+            raise ModelValidationError("allele_record_id_must_be_uuid")
         if not isinstance(self.state, RecordStatus):
             raise ModelValidationError("allele_state_invalid")
 
@@ -452,8 +474,12 @@ class SourceVariantRecord:
                             (self.sample_calls, "record_sample_calls"),
                             (self.diagnostics, "record_diagnostics")):
             _tuple(value, name)
+        if not isinstance(self.record_id, UUID) or not isinstance(self.artifact_id, UUID):
+            raise ModelValidationError("record_and_artifact_ids_must_be_uuid")
         if not isinstance(self.raw_line, bytes):
             raise ModelValidationError("raw_line_must_be_bytes")
+        if len(self.raw_fields) < 8:
+            raise ModelValidationError("vcf_source_record_requires_eight_fixed_fields")
         if any(not isinstance(item, str) for item in self.raw_fields):
             raise ModelValidationError("raw_fields_must_be_strings")
         if self.pos1 is not None:
