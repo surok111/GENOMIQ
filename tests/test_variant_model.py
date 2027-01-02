@@ -155,6 +155,13 @@ class GenotypeCallTests(unittest.TestCase):
         self.assertEqual(findings[0].severity, DiagnosticSeverity.ERROR)
 
 
+class VariantAlleleInvariantTests(unittest.TestCase):
+    def test_optional_allele_class_must_be_text_when_present(self):
+        with self.assertRaisesRegex(ModelValidationError, "allele_class_must_be_string_or_none"):
+            from variant_model import VariantAllele
+            VariantAllele(uuid4(), 1, "C", allele_class=7)
+
+
 class SourceVariantRecordTests(unittest.TestCase):
     def make_record(self, *, samples=("S1",), alt_raw="C,G", alts=("C", "G"), gt="1/2",
                     gt_indices=(1, 2), raw_fields=None, status=RecordStatus.VALID, pos1=101):
