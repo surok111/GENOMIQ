@@ -56,6 +56,21 @@ class NumberSpecTests(unittest.TestCase):
         self.assertEqual(spec.kind, NumberKind.UNKNOWN)
         self.assertEqual(spec.raw, "future")
 
+    def test_number_g_cardinality_uses_combinatorial_ploidy(self):
+        spec = NumberSpec.from_token("G")
+        self.assertEqual(spec.expected_count(alt_count=2, ploidy=3), 10)
+        self.assertEqual(spec.expected_count(alt_count=4, ploidy=1), 5)
+
+    def test_variable_cardinality_is_not_guessed(self):
+        spec = NumberSpec.from_token(".")
+        self.assertEqual(spec.kind, NumberKind.VARIABLE)
+        self.assertIsNone(spec.expected_count(alt_count=4, ploidy=2))
+
+    def test_number_g_requires_known_positive_ploidy(self):
+        spec = NumberSpec.from_token("G")
+        with self.assertRaisesRegex(ModelValidationError, "ploidy_must_be_integer_gte_1"):
+            spec.expected_count(alt_count=2, ploidy=0)
+
 
 class GenotypeCallTests(unittest.TestCase):
     def test_diploid_unphased_call(self):
