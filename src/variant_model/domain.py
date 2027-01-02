@@ -111,7 +111,7 @@ def _value_count(value: "VCFFieldValue") -> int | None:
 
 @dataclass(frozen=True, slots=True)
 class SourceArtifact:
-    """Identity/metadata for immutable original bytes stored outside this model."""
+    """Identity metadata for original bytes; storage is a separate boundary, not implemented here."""
 
     artifact_id: UUID
     sha256_hex: str
