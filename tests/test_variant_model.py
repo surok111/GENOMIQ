@@ -56,6 +56,22 @@ class NumberSpecTests(unittest.TestCase):
         self.assertEqual(spec.kind, NumberKind.UNKNOWN)
         self.assertEqual(spec.raw, "future")
 
+    def test_vcf_45_number_extensions_are_recognized_but_uninterpreted(self):
+        for token in ("LA", "LR", "LG", "P", "M"):
+            with self.subTest(token=token):
+                spec = NumberSpec.from_token(token)
+                self.assertEqual(spec.kind, NumberKind(token))
+                self.assertEqual(spec.raw, token)
+                self.assertIsNone(spec.expected_count(alt_count=2, ploidy=2))
+
+    def test_vcf_45_base_modification_value_can_be_preserved_uninterpreted(self):
+        value = VCFFieldValue(
+            "MOD_C", "raw-modification-token", ValueState.UNSUPPORTED,
+        )
+        self.assertEqual(value.raw_value, "raw-modification-token")
+        self.assertIsNone(value.typed_value)
+        self.assertEqual(value.state, ValueState.UNSUPPORTED)
+
     def test_number_g_cardinality_uses_combinatorial_ploidy(self):
         spec = NumberSpec.from_token("G")
         self.assertEqual(spec.expected_count(alt_count=2, ploidy=3), 10)
