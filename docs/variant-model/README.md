@@ -75,4 +75,4 @@ The source model records the declaration and observed value count. The parser/ad
 
 The first slice is a pure domain layer. It does not read VCF/BCF files, does not persist records, does not reconstruct original bytes, and does not normalize or annotate. Those responsibilities remain with their existing owning components.
 
-Both `raw_line` and `raw_fields` are retained, but this slice does not verify their byte-level consistency or cross-check parsed core fields against the raw field tuple. That validation is deliberately deferred to the later VCF Analysis Engine validation stage. Downstream consumers must not treat either representation as cross-validated merely because a `SourceVariantRecord` exists.
+Both `raw_line` and `raw_fields` are retained, but this slice does not verify that `raw_fields` is a lossless split of `raw_line`. That consistency validation is deliberately deferred to the later VCF Analysis Engine validation stage. Downstream consumers must not treat the two representations as cross-validated merely because a `SourceVariantRecord` exists.
