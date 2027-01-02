@@ -626,6 +626,19 @@ class SourceVariantRecord:
                     processing_impact="This field must not be projected or interpreted as schema-conformant.",
                 ))
         for sample in self.sample_calls:
+            sample_format_keys = tuple(value.field_id for value in sample.format_values)
+            if sample_format_keys != self.format_keys:
+                findings.append(Diagnostic(
+                    code="SAMPLE_FORMAT_KEYS_MISMATCH",
+                    severity=DiagnosticSeverity.ERROR,
+                    scope=DiagnosticScope.SAMPLE,
+                    message="Sample FORMAT values do not match the record FORMAT keys in count and order.",
+                    record_index=self.record_index,
+                    line_number=self.line_number,
+                    sample_id=sample.sample_id,
+                    raw_value=sample.raw_column,
+                    processing_impact="Sample FORMAT values must not be bound to record keys or interpreted positionally.",
+                ))
             if sample.genotype is not None:
                 findings.extend(sample.genotype.validate_alt_count(len(self.alt_tokens)))
             for value in sample.format_values:
