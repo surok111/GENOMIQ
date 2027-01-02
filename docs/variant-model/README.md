@@ -76,3 +76,7 @@ The source model records the declaration and observed value count. The parser/ad
 The first slice is a pure domain layer. It does not read VCF/BCF files, does not persist records, does not reconstruct original bytes, and does not normalize or annotate. Those responsibilities remain with their existing owning components.
 
 Both `raw_line` and `raw_fields` are retained, but this slice does not verify that `raw_fields` is a lossless split of `raw_line`. That consistency validation is deliberately deferred to the later VCF Analysis Engine validation stage. Downstream consumers must not treat the two representations as cross-validated merely because a `SourceVariantRecord` exists.
+
+## Latest invariant validation
+
+The subsequent invariant hardening on code head `07ca06a8a8f005b199529101b2ff1397eb29f27c` is CI-verified. Run [#53322528448](https://github.com/surok111/GENOMIQ/actions/runs/53322528448) passed; dependency checks, application imports, Repository tests and Gateway tests all succeeded.
