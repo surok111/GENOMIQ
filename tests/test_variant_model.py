@@ -293,6 +293,41 @@ class HeaderAndArtifactTests(unittest.TestCase):
 
 
 
+    def test_format_column_requires_at_least_one_sample(self):
+        with self.assertRaisesRegex(ModelValidationError, "vcf_format_column_requires_at_least_one_sample"):
+            VCFHeader(
+                fileformat="VCFv4.5",
+                raw_lines=(b"##fileformat=VCFv4.5\\n",),
+                columns=("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"),
+                sample_ids=(),
+            )
+
+    def test_header_rejects_empty_sample_identifier(self):
+        with self.assertRaisesRegex(ModelValidationError, "sample_ids_must_be_nonempty_strings"):
+            VCFHeader(
+                fileformat="VCFv4.5",
+                raw_lines=(b"##fileformat=VCFv4.5\\n",),
+                columns=("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", ""),
+                sample_ids=("",),
+            )
+
+    def test_source_record_requires_vcf_fixed_columns(self):
+        with self.assertRaisesRegex(ModelValidationError, "vcf_source_record_requires_eight_fixed_fields"):
+            SourceVariantRecord(
+                record_id=uuid4(), artifact_id=uuid4(), record_index=1, line_number=3,
+                raw_line=b"1\\t101\\t.\\n", raw_fields=("1", "101", "."),
+            )
+
+    def test_present_field_requires_preserved_raw_token(self):
+        with self.assertRaisesRegex(ModelValidationError, "present_field_requires_raw_value"):
+            VCFFieldValue("DP", None, ValueState.PRESENT, 0)
+
+    def test_genotype_rejects_empty_or_non_text_raw_gt(self):
+        with self.assertRaisesRegex(ModelValidationError, "raw_gt_must_not_be_empty"):
+            GenotypeCall("S1", "", (), ())
+        with self.assertRaisesRegex(ModelValidationError, "raw_gt_must_be_string_or_none"):
+            GenotypeCall("S1", 1, (1,), ())
+
 
 if __name__ == "__main__":
     unittest.main()
