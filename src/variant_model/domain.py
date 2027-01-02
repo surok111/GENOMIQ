@@ -319,6 +319,18 @@ class Diagnostic:
             _nonnegative(self.line_number, "line_number", minimum=1)
         if self.alt_index is not None:
             _nonnegative(self.alt_index, "alt_index", minimum=1)
+        for value, name in (
+            (self.sample_id, "diagnostic_sample_id"),
+            (self.field_id, "diagnostic_field_id"),
+        ):
+            if value is not None:
+                _nonempty(value, name)
+        for value, name in (
+            (self.raw_value, "diagnostic_raw_value"),
+            (self.processing_impact, "diagnostic_processing_impact"),
+        ):
+            if value is not None and not isinstance(value, str):
+                raise ModelValidationError(f"{name}_must_be_string")
 
 
 @dataclass(frozen=True, slots=True)
@@ -502,6 +514,8 @@ class SourceVariantRecord:
             raise ModelValidationError("vcf_source_record_requires_eight_fixed_fields")
         if any(not isinstance(item, str) for item in self.raw_fields):
             raise ModelValidationError("raw_fields_must_be_strings")
+        if self.alt_raw is not None and not isinstance(self.alt_raw, str):
+            raise ModelValidationError("raw_alt_must_be_string_or_none")
         if self.pos1 is not None:
             _nonnegative(self.pos1, "pos1", minimum=1)
         if self.chrom is not None:
