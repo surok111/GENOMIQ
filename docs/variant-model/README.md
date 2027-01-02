@@ -37,6 +37,10 @@ The initial implementation is parser-independent. It defines domain values and i
 8. Unknown fields remain preserved and uninterpreted. No guessed schema or fabricated value is introduced.
 9. Header/record mismatches produce diagnostics. The model never silently repairs header or record values.
 10. Errors are scoped to file/header/record/allele/sample/field. Safe independent data may proceed, but every issue remains visible.
+13. A VCF header with a FORMAT column must contain at least one sample; sample identifiers must be non-empty and unique.
+14. A source record must retain at least the eight fixed VCF columns. A record line is not treated as an original-file byte store.
+15. A PRESENT field value must retain its raw token; non-present states cannot carry a typed value.
+16. Empty or non-text GT tokens are invalid domain values; missing GT is represented explicitly as null, not an empty string.
 11. The canonical GenomicObject and normalized representation are linked as derived objects. They do not overwrite the source record.
 12. The model does not claim that a representable object is supported by normalization or annotation.
 
@@ -58,6 +62,8 @@ The source model records the declaration and observed value count. The parser/ad
 - [x] Genotype and original ALT-index preservation.
 - [x] Explicit value states and structured diagnostics.
 - [x] Header/record binding diagnostics.
+- [x] Tightened structural invariants for sample/header shape, source record minimum columns, field raw-token presence and GT representation.
+- [ ] Validate the new invariants on the latest PR head in CI.
 - [ ] Review and align the Parser → Variant Model contract with the tech lead.
 - [ ] Add the adapter for the agreed parser output.
 - [ ] Implement/confirm a byte-retention artifact store and persistence mapping after the existing WES/WGS and Reference Core schemas are reconciled.
