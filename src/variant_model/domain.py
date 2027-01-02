@@ -162,6 +162,25 @@ class NumberSpec:
                 raise ModelValidationError("number_fixed_token_mismatch")
         elif self.count is not None:
             raise ModelValidationError("number_count_only_valid_for_fixed")
+        symbolic_tokens = {
+            NumberKind.A: "A",
+            NumberKind.R: "R",
+            NumberKind.G: "G",
+            NumberKind.LA: "LA",
+            NumberKind.LR: "LR",
+            NumberKind.LG: "LG",
+            NumberKind.P: "P",
+            NumberKind.M: "M",
+            NumberKind.VARIABLE: ".",
+        }
+        expected_token = symbolic_tokens.get(self.kind)
+        if expected_token is not None and self.raw != expected_token:
+            raise ModelValidationError("number_symbolic_token_mismatch")
+        if self.kind == NumberKind.UNKNOWN and (
+            self.raw in symbolic_tokens.values()
+            or (self.raw.isascii() and self.raw.isdecimal())
+        ):
+            raise ModelValidationError("number_unknown_token_is_recognized")
 
     @classmethod
     def from_token(cls, token: str) -> "NumberSpec":
