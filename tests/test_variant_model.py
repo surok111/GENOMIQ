@@ -56,7 +56,8 @@ class NumberSpecTests(unittest.TestCase):
         spec = NumberSpec.from_token("future")
         self.assertEqual(spec.kind, NumberKind.UNKNOWN)
         self.assertEqual(spec.raw, "future")
-\n    def test_direct_number_spec_construction_cannot_disagree_with_raw_token(self):
+
+    def test_direct_number_spec_construction_cannot_disagree_with_raw_token(self):
         with self.assertRaisesRegex(ModelValidationError, "number_symbolic_token_mismatch"):
             NumberSpec("A", NumberKind.R)
         with self.assertRaisesRegex(ModelValidationError, "number_unknown_token_is_recognized"):
