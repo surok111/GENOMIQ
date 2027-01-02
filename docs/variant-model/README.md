@@ -52,6 +52,8 @@ For a record with N ALT alleles:
 - Number=G expects the number of possible genotypes for the sample's ploidy: `choose(N + ploidy, ploidy)`.
 - A fixed integer expects that exact number.
 - Number=. has variable cardinality.
+- VCF 4.5 Number=LA/LR/LG/P/M tokens are recognized but preserved-uninterpreted in this domain slice. Their cardinality is not guessed: LA/LR/LG require local-allele semantics, P depends on GT allele values, and M requires base-modification-specific structure. Version-aware parser/validation owns whether these tokens are permitted by the declared VCF version.
+- Values requiring VCF 4.5 base-modification interpretation retain their raw token with an explicit unsupported/uninterpreted state; they are not coerced into a generic typed string.
 
 The source model records the declaration and observed value count. The parser/adapter supplies the parsed value and diagnostics. It must not silently truncate, pad or redistribute values during ALT projection.
 
