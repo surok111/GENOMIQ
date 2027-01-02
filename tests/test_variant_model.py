@@ -5,6 +5,7 @@ from dataclasses import FrozenInstanceError
 from uuid import uuid4
 
 from variant_model import (
+    Diagnostic,
     DiagnosticScope,
     DiagnosticSeverity,
     GenotypeCall,
