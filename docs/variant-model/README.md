@@ -65,7 +65,7 @@ The source model records the declaration and observed value count. The parser/ad
 - [x] Explicit value states and structured diagnostics.
 - [x] Header/record binding diagnostics.
 - [x] Tightened structural invariants for sample/header shape, source record minimum columns, field raw-token presence and GT representation.
-- [ ] Validate the new invariants on the latest PR head in CI.
+- [x] Validate the new invariants on the latest PR head in CI (commit `71dfc04442b9b710d3017c6e57e68b9b43468769`; CI run [#53321863310](https://github.com/surok111/GENOMIQ/actions/runs/53321863310) passed).
 - [ ] Review and align the Parser → Variant Model contract with the tech lead.
 - [ ] Add the adapter for the agreed parser output.
 - [ ] Implement/confirm a byte-retention artifact store and persistence mapping after the existing WES/WGS and Reference Core schemas are reconciled.
