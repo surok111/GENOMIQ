@@ -176,6 +176,34 @@ class GenotypeCallTests(unittest.TestCase):
         self.assertEqual(findings[0].severity, DiagnosticSeverity.ERROR)
 
 
+class SampleCallInvariantTests(unittest.TestCase):
+    def test_present_gt_field_must_match_genotype_projection(self):
+        with self.assertRaisesRegex(
+            ModelValidationError, "sample_gt_raw_value_must_match_genotype"
+        ):
+            SampleCall(
+                "S1",
+                "0/1:12",
+                format_values=(
+                    VCFFieldValue("GT", "0/1", ValueState.PRESENT, "0/1"),
+                    VCFFieldValue("DP", "12", ValueState.PRESENT, 12),
+                ),
+                genotype=GenotypeCall("S1", "1/1", (1, 1), ("/",)),
+            )
+
+    def test_matching_gt_field_and_genotype_projection_are_accepted(self):
+        sample = SampleCall(
+            "S1",
+            "0/1:12",
+            format_values=(
+                VCFFieldValue("GT", "0/1", ValueState.PRESENT, "0/1"),
+                VCFFieldValue("DP", "12", ValueState.PRESENT, 12),
+            ),
+            genotype=GenotypeCall("S1", "0/1", (0, 1), ("/",)),
+        )
+        self.assertEqual(sample.genotype.raw_gt, "0/1")
+
+
 class VariantAlleleInvariantTests(unittest.TestCase):
     def test_optional_allele_class_must_be_text_when_present(self):
         with self.assertRaisesRegex(ModelValidationError, "allele_class_must_be_string_or_none"):
