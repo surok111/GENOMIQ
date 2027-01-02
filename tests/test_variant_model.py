@@ -255,6 +255,30 @@ class SourceVariantRecordTests(unittest.TestCase):
         findings = record.validate_against_header(header(definitions=(definition,)))
         self.assertIn("FORMAT_CARDINALITY_MISMATCH", {item.code for item in findings})
 
+class DomainCompositionTests(unittest.TestCase):
+    def test_sample_call_rejects_non_domain_format_values(self):
+        with self.assertRaisesRegex(ModelValidationError, "sample_format_values_must_be_vcf_field_values"):
+            SampleCall("S1", "0/1", format_values=("not-a-field-value",))
+
+    def test_source_record_rejects_non_domain_info_values(self):
+        with self.assertRaisesRegex(ModelValidationError, "record_info_values_must_be_vcf_field_values"):
+            SourceVariantRecord(
+                record_id=uuid4(), artifact_id=uuid4(), record_index=1, line_number=3,
+                raw_line=b"1\\t101\\t.\\tA\\tC\\t.\\tPASS\\t.\\n",
+                raw_fields=("1", "101", ".", "A", "C", ".", "PASS", "."),
+                info_values=("not-a-field-value",),
+            )
+
+    def test_source_record_rejects_non_domain_diagnostics(self):
+        with self.assertRaisesRegex(ModelValidationError, "record_diagnostics_must_be_diagnostics"):
+            SourceVariantRecord(
+                record_id=uuid4(), artifact_id=uuid4(), record_index=1, line_number=3,
+                raw_line=b"1\\t101\\t.\\tA\\tC\\t.\\tPASS\\t.\\n",
+                raw_fields=("1", "101", ".", "A", "C", ".", "PASS", "."),
+                diagnostics=("not-a-diagnostic",),
+            )
+
+
 class HeaderAndArtifactTests(unittest.TestCase):
     def test_header_sample_order_is_preserved(self):
         value = header(samples=("tumour", "normal"))
