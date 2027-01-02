@@ -416,8 +416,12 @@ class SampleCall:
         if not isinstance(self.raw_column, str):
             raise ModelValidationError("raw_sample_column_must_be_string")
         _tuple(self.format_values, "sample_format_values")
+        if self.genotype is not None and not isinstance(self.genotype, GenotypeCall):
+            raise ModelValidationError("sample_genotype_must_be_genotype_call")
         if self.genotype is not None and self.genotype.sample_id != self.sample_id:
             raise ModelValidationError("sample_genotype_identity_mismatch")
+        if any(not isinstance(item, VCFFieldValue) for item in self.format_values):
+            raise ModelValidationError("sample_format_values_must_be_vcf_field_values")
         keys = [item.field_id for item in self.format_values]
         if len(keys) != len(set(keys)):
             raise ModelValidationError("duplicate_sample_format_field")
@@ -496,6 +500,16 @@ class SourceVariantRecord:
             raise ModelValidationError("alt_tokens_must_match_original_alt_field")
         if not isinstance(self.status, RecordStatus):
             raise ModelValidationError("record_status_invalid")
+        if any(not isinstance(item, str) or not item for item in self.format_keys):
+            raise ModelValidationError("format_keys_must_be_nonempty_strings")
+        if any(not isinstance(item, VCFFieldValue) for item in self.info_values):
+            raise ModelValidationError("record_info_values_must_be_vcf_field_values")
+        if any(not isinstance(item, SampleCall) for item in self.sample_calls):
+            raise ModelValidationError("record_sample_calls_must_be_sample_calls")
+        if any(not isinstance(item, Diagnostic) for item in self.diagnostics):
+            raise ModelValidationError("record_diagnostics_must_be_diagnostics")
+        if self.reference_context is not None and not isinstance(self.reference_context, ReferenceContext):
+            raise ModelValidationError("record_reference_context_must_be_reference_context")
         if len(set(self.format_keys)) != len(self.format_keys):
             raise ModelValidationError("duplicate_format_key")
         if len({item.sample_id for item in self.sample_calls}) != len(self.sample_calls):
@@ -660,5 +674,11 @@ class ParsedVariantDocument:
     reference_context: ReferenceContext | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.artifact, SourceArtifact):
+            raise ModelValidationError("parsed_variant_document_artifact_must_be_source_artifact")
+        if not isinstance(self.header, VCFHeader):
+            raise ModelValidationError("parsed_variant_document_header_must_be_vcf_header")
+        if self.reference_context is not None and not isinstance(self.reference_context, ReferenceContext):
+            raise ModelValidationError("document_reference_context_must_be_reference_context")
         if self.artifact.format_name.upper() not in {"VCF", "BCF"}:
             raise ModelValidationError("parsed_variant_document_requires_vcf_or_bcf_artifact")
