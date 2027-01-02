@@ -472,6 +472,8 @@ class VariantAllele:
             raise ModelValidationError("allele_record_id_must_be_uuid")
         if not isinstance(self.state, RecordStatus):
             raise ModelValidationError("allele_state_invalid")
+        if self.allele_class is not None and not isinstance(self.allele_class, str):
+            raise ModelValidationError("allele_class_must_be_string_or_none")
 
 
 @dataclass(frozen=True, slots=True)
