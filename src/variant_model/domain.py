@@ -71,6 +71,11 @@ class NumberKind(StrEnum):
     A = "A"
     R = "R"
     G = "G"
+    LA = "LA"
+    LR = "LR"
+    LG = "LG"
+    P = "P"
+    M = "M"
     VARIABLE = "VARIABLE"
     UNKNOWN = "UNKNOWN"
 
@@ -168,6 +173,11 @@ class NumberSpec:
             "A": NumberKind.A,
             "R": NumberKind.R,
             "G": NumberKind.G,
+            "LA": NumberKind.LA,
+            "LR": NumberKind.LR,
+            "LG": NumberKind.LG,
+            "P": NumberKind.P,
+            "M": NumberKind.M,
             ".": NumberKind.VARIABLE,
         }
         return cls(token, kinds.get(token, NumberKind.UNKNOWN))
