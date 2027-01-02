@@ -306,6 +306,26 @@ class SourceVariantRecordTests(unittest.TestCase):
         self.assertIn("SAMPLE_FORMAT_KEYS_MISMATCH", {item.code for item in findings})
         self.assertEqual(sample.format_values, ())
 
+    def test_format_number_g_without_genotype_ploidy_does_not_guess_cardinality(self):
+        definition = HeaderFieldDefinition(
+            HeaderFieldKind.FORMAT, "PL", b"FORMAT_PL",
+            NumberSpec.from_token("G"), "Integer",
+        )
+        record = self.make_record()
+        value = VCFFieldValue("PL", "0,1,2", ValueState.PRESENT, (0, 1, 2), 3)
+        sample = SampleCall("S1", "0,1,2", (value,), genotype=None)
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens,
+            format_keys=("PL",), sample_calls=(sample,),
+        )
+        findings = record.validate_against_header(header(definitions=(definition,)))
+        self.assertNotIn("FORMAT_CARDINALITY_MISMATCH", {item.code for item in findings})
+        self.assertEqual(value.raw_value, "0,1,2")
+        self.assertEqual(value.observed_count, 3)
+
     def test_unknown_number_token_remains_uninterpreted_without_cardinality_guess(self):
         definition = HeaderFieldDefinition(
             HeaderFieldKind.INFO, "FUTURE", b'##INFO=<ID=FUTURE,Number=Z,Type=String,Description="future">',
