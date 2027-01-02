@@ -241,8 +241,6 @@ class VCFHeader:
             raise ModelValidationError("header_raw_lines_required_as_bytes")
         if len(self.columns) < 8:
             raise ModelValidationError("vcf_header_requires_eight_fixed_columns")
-        if any(not isinstance(column, str) or not column for column in self.columns):
-            raise ModelValidationError("vcf_header_columns_must_be_nonempty_strings")
         fixed = ("#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO")
         if self.columns[:8] != fixed:
             raise ModelValidationError("vcf_fixed_header_columns_mismatch")
@@ -254,10 +252,12 @@ class VCFHeader:
             expected_samples = self.columns[9:]
             if not expected_samples:
                 raise ModelValidationError("vcf_format_column_requires_at_least_one_sample")
+        if any(not isinstance(sample_id, str) or not sample_id for sample_id in expected_samples):
+            raise ModelValidationError("sample_ids_must_be_nonempty_strings")
         if tuple(self.sample_ids) != tuple(expected_samples):
             raise ModelValidationError("sample_ids_must_match_header_column_order")
-        if any(not isinstance(sample_id, str) or not sample_id for sample_id in self.sample_ids):
-            raise ModelValidationError("sample_ids_must_be_nonempty_strings")
+        if any(not isinstance(column, str) or not column for column in self.columns[:8]):
+            raise ModelValidationError("vcf_header_columns_must_be_nonempty_strings")
         if len(set(self.sample_ids)) != len(self.sample_ids):
             raise ModelValidationError("duplicate_sample_id")
         if any(not isinstance(item, HeaderFieldDefinition) for item in self.definitions):
