@@ -350,6 +350,95 @@ class SourceVariantRecordTests(unittest.TestCase):
         mismatches = {item.field_id for item in findings if item.code == "INFO_CARDINALITY_MISMATCH"}
         self.assertEqual(mismatches, {"A_FIELD", "R_FIELD", "FIXED_FIELD"})
 
+
+    def test_non_present_info_and_format_values_do_not_trigger_cardinality_checks(self):
+        record = self.make_record()
+        info_definition = HeaderFieldDefinition(
+            HeaderFieldKind.INFO, "AF", b"INFO_AF", NumberSpec.from_token("A"),
+        )
+        format_definition = HeaderFieldDefinition(
+            HeaderFieldKind.FORMAT, "DP", b"FORMAT_DP", NumberSpec.from_token("1"),
+        )
+        info = VCFFieldValue("AF", ".", ValueState.MISSING)
+        sample = SampleCall(
+            "S1", ".", (VCFFieldValue("DP", None, ValueState.UNKNOWN),),
+        )
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens,
+            info_values=(info,), format_keys=("DP",), sample_calls=(sample,),
+        )
+        findings = record.validate_against_header(
+            header(definitions=(info_definition, format_definition)),
+        )
+        codes = {item.code for item in findings}
+        self.assertNotIn("INFO_CARDINALITY_MISMATCH", codes)
+        self.assertNotIn("FORMAT_CARDINALITY_MISMATCH", codes)
+
+    def test_ambiguous_info_declarations_are_diagnosed_without_selecting_one(self):
+        record = self.make_record()
+        definitions = (
+            HeaderFieldDefinition(HeaderFieldKind.INFO, "AF", b"INFO_AF_A", NumberSpec.from_token("A")),
+            HeaderFieldDefinition(HeaderFieldKind.INFO, "AF", b"INFO_AF_R", NumberSpec.from_token("R")),
+        )
+        value = VCFFieldValue("AF", "0.1,0.2", ValueState.PRESENT, (0.1, 0.2), 2)
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens, info_values=(value,),
+        )
+        findings = record.validate_against_header(header(definitions=definitions))
+        ambiguous = [item for item in findings if item.code == "HEADER_INFO_DEFINITION_AMBIGUOUS"]
+        self.assertEqual(len(ambiguous), 1)
+        self.assertEqual(ambiguous[0].field_id, "AF")
+        self.assertFalse(any(item.code == "INFO_CARDINALITY_MISMATCH" for item in findings))
+
+    def test_ambiguous_format_declarations_are_diagnosed_without_selecting_one(self):
+        record = self.make_record()
+        definitions = (
+            HeaderFieldDefinition(HeaderFieldKind.FORMAT, "DP", b"FORMAT_DP_1", NumberSpec.from_token("1")),
+            HeaderFieldDefinition(HeaderFieldKind.FORMAT, "DP", b"FORMAT_DP_2", NumberSpec.from_token("2")),
+        )
+        sample = SampleCall(
+            "S1", "12", (VCFFieldValue("DP", "12", ValueState.PRESENT, 12, 1),),
+        )
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens,
+            format_keys=("DP",), sample_calls=(sample,),
+        )
+        findings = record.validate_against_header(header(definitions=definitions))
+        ambiguous = [item for item in findings if item.code == "HEADER_FORMAT_DEFINITION_AMBIGUOUS"]
+        self.assertEqual(len(ambiguous), 1)
+        self.assertEqual(ambiguous[0].sample_id, "S1")
+        self.assertFalse(any(item.code == "FORMAT_CARDINALITY_MISMATCH" for item in findings))
+
+    def test_unknown_format_number_is_not_given_invented_cardinality(self):
+        record = self.make_record()
+        definition = HeaderFieldDefinition(
+            HeaderFieldKind.FORMAT, "FUTURE", b"FORMAT_FUTURE",
+            NumberSpec.from_token("Z"), "String",
+        )
+        sample = SampleCall(
+            "S1", "a,b,c",
+            (VCFFieldValue("FUTURE", "a,b,c", ValueState.PRESENT, ("a", "b", "c"), 3),),
+        )
+        record = SourceVariantRecord(
+            record_id=record.record_id, artifact_id=record.artifact_id,
+            record_index=record.record_index, line_number=record.line_number,
+            raw_line=record.raw_line, raw_fields=record.raw_fields,
+            alt_raw=record.alt_raw, alt_tokens=record.alt_tokens,
+            format_keys=("FUTURE",), sample_calls=(sample,),
+        )
+        findings = record.validate_against_header(header(definitions=(definition,)))
+        self.assertNotIn("FORMAT_CARDINALITY_MISMATCH", {item.code for item in findings})
+        self.assertEqual(definition.number.raw, "Z")
+
 class DomainCompositionTests(unittest.TestCase):
     def test_sample_call_rejects_non_domain_format_values(self):
         with self.assertRaisesRegex(ModelValidationError, "sample_format_values_must_be_vcf_field_values"):
