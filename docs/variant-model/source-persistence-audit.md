@@ -8,7 +8,7 @@
 
 GENOMIQ already has a durable relational representation of source records and ALT tokens, plus separate parser-execution and normalization histories. It does **not** currently have a complete durable source-artifact byte store or a full VCF header/sample-schema snapshot in the WES/WGS database.
 
-The current source identity is therefore stronger than a filename but weaker than byte-recoverable source preservation: SHA-256 and byte size are persisted, while the original uploaded VCF/VCF.GZ bytes are explicitly not stored by the WES/WGS extraction path.
+The current source identity is therefore stronger than a filename but weaker than byte-recoverable source preservation: SHA-256 and byte size are persisted, while the original uploaded VCF/VCF.GZ bytes are explicitly not stored by the WES/WGS extraction path. This is also a contract/implementation discrepancy: TIM-53 v1.9 says the original bytes are retained and that the uploaded byte string is the stored object, while the current SQL schema and extraction implementation explicitly say the VCF bytes are not written to PostgreSQL.
 
 This is the principal gap against the Variant Model decisions: exact source recovery must be backed by immutable original bytes (or an explicitly unavailable state), not inferred from normalized or parsed records.
 
@@ -83,6 +83,7 @@ The canonical `GenomicObject` registry and canonical representation identity des
 | SP-04 | P1 | The current WES/WGS source model stores ALT tokens but not a general typed INFO/FORMAT/per-sample model. | Variant Model must add typed interpretation without duplicating source-record identity or claiming current parser support it does not have. |
 | SP-05 | P1 | There is no artifact primary/archive/deleted lifecycle, storage locator, verification-on-read/move, retention policy or project quota in the inspected source schema. | The agreed hybrid storage policy is not yet implementable or auditable. |
 | SP-06 | P1 | Artifact digest identity and project/analysis association are separate concepts; source artifact uniqueness is global within the WES/WGS schema. | Deduplication must not be confused with ownership, authorization or project retention. |
+| SP-07 | P0 | TIM-53 v1.9 normatively says original uploaded bytes are retained, but the current WES/WGS SQL and extraction implementation explicitly do not store them. | The implementation does not currently satisfy the binding source-retention contract; exact recovery and auditability are not guaranteed. |
 
 ## Recommended boundary (decision proposal for TIM-83)
 
@@ -116,4 +117,4 @@ These are transformation and quality-control requirements. They do not justify r
 - [ ] Tech lead confirms parser output boundary separately under TIM-82.
 - [ ] Domain-to-storage ADR and migration mapping are approved under TIM-83 before persistence changes.
 
-**Conclusion:** TIM-81 can close as a read-only audit once this report is reviewed. The immediate implementation blocker is not a new Variant Model table: it is an explicit, agreed source-artifact byte-retention/storage boundary and a durable header snapshot that do not duplicate the existing source-record/ALT store.
+**Conclusion:** TIM-81 can close as a read-only audit once this report is reviewed. The immediate implementation blocker is not a new Variant Model table: it is an explicit, agreed source-artifact byte-retention/storage boundary and a durable header snapshot that do not duplicate the existing source-record/ALT store. The TIM-53 contract/implementation discrepancy must be resolved explicitly; do not silently weaken the contract to match current storage.
