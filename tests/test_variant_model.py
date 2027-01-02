@@ -88,6 +88,25 @@ class NumberSpecTests(unittest.TestCase):
             spec.expected_count(alt_count=2, ploidy=0)
 
 
+class DiagnosticInvariantTests(unittest.TestCase):
+    def test_optional_diagnostic_text_fields_must_be_strings(self):
+        with self.assertRaisesRegex(ModelValidationError, "diagnostic_sample_id_required"):
+            Diagnostic(
+                "BAD_SAMPLE", DiagnosticSeverity.ERROR, DiagnosticScope.SAMPLE,
+                "Invalid sample", sample_id="",
+            )
+        with self.assertRaisesRegex(ModelValidationError, "diagnostic_raw_value_must_be_string"):
+            Diagnostic(
+                "BAD_RAW", DiagnosticSeverity.ERROR, DiagnosticScope.FIELD,
+                "Invalid raw value", raw_value=7,
+            )
+        with self.assertRaisesRegex(ModelValidationError, "diagnostic_processing_impact_must_be_string"):
+            Diagnostic(
+                "BAD_IMPACT", DiagnosticSeverity.ERROR, DiagnosticScope.FIELD,
+                "Invalid impact", processing_impact=7,
+            )
+
+
 class HeaderFieldDefinitionTests(unittest.TestCase):
     def test_header_definition_rejects_invalid_nested_and_optional_types(self):
         with self.assertRaisesRegex(ModelValidationError, "header_number_must_be_number_spec"):
@@ -236,6 +255,15 @@ class SourceVariantRecordTests(unittest.TestCase):
     def test_alt_tokens_must_preserve_original_order_and_spelling(self):
         with self.assertRaisesRegex(ModelValidationError, "alt_tokens_must_match_original_alt_field"):
             self.make_record(alt_raw="C,G", alts=("G", "C"))
+
+    def test_alt_raw_must_be_text_when_present(self):
+        with self.assertRaisesRegex(ModelValidationError, "raw_alt_must_be_string_or_none"):
+            SourceVariantRecord(
+                record_id=uuid4(), artifact_id=uuid4(), record_index=1, line_number=3,
+                raw_line=b"1\\t101\\t.\\tA\\tC\\t.\\tPASS\\t.\\n",
+                raw_fields=("1", "101", ".", "A", "C", ".", "PASS", "."),
+                alt_raw=7,
+            )
 
     def test_info_number_a_cardinality_is_checked(self):
         definition = HeaderFieldDefinition(
