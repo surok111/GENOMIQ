@@ -96,6 +96,20 @@ class NumberSpecTests(unittest.TestCase):
             spec.expected_count(alt_count=2, ploidy=0)
 
 
+class VCFFieldValueInvariantTests(unittest.TestCase):
+    def test_observed_count_must_match_typed_tuple_length(self):
+        with self.assertRaisesRegex(
+            ModelValidationError, "observed_count_must_match_typed_tuple_length"
+        ):
+            VCFFieldValue(
+                "AD", "10,5,2", ValueState.PRESENT, (10, 5, 2), observed_count=2,
+            )
+
+    def test_observed_count_can_be_omitted_for_typed_tuple(self):
+        value = VCFFieldValue("AD", "10,5,2", ValueState.PRESENT, (10, 5, 2))
+        self.assertEqual(value.typed_value, (10, 5, 2))
+
+
 class DiagnosticInvariantTests(unittest.TestCase):
     def test_optional_diagnostic_text_fields_must_be_strings(self):
         with self.assertRaisesRegex(ModelValidationError, "diagnostic_sample_id_required"):
