@@ -156,7 +156,7 @@ class GenotypeCallTests(unittest.TestCase):
 
 class SourceVariantRecordTests(unittest.TestCase):
     def make_record(self, *, samples=("S1",), alt_raw="C,G", alts=("C", "G"), gt="1/2",
-                    gt_indices=(1, 2), raw_fields=None, status=RecordStatus.VALID):
+                    gt_indices=(1, 2), raw_fields=None, status=RecordStatus.VALID, pos1=101):
         artifact_id = uuid4()
         record_id = uuid4()
         if raw_fields is None:
@@ -173,13 +173,19 @@ class SourceVariantRecordTests(unittest.TestCase):
             raw_line=("\t".join(raw_fields) + "\n").encode(),
             raw_fields=tuple(raw_fields),
             chrom="1",
-            pos1=101,
+            pos1=pos1,
             ref="A",
             alt_raw=alt_raw,
             alt_tokens=alts,
             sample_calls=sample_calls,
             status=status,
         )
+
+    def test_source_pos1_is_one_based_and_rejects_zero(self):
+        record = self.make_record(pos1=1)
+        self.assertEqual(record.pos1, 1)
+        with self.assertRaisesRegex(ModelValidationError, "pos1_must_be_integer_gte_1"):
+            self.make_record(pos1=0)
 
     def test_multiallelic_projection_retains_original_one_based_indexes(self):
         record = self.make_record()
