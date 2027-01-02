@@ -72,6 +72,16 @@ class NumberSpecTests(unittest.TestCase):
             spec.expected_count(alt_count=2, ploidy=0)
 
 
+class HeaderFieldDefinitionTests(unittest.TestCase):
+    def test_header_definition_rejects_invalid_nested_and_optional_types(self):
+        with self.assertRaisesRegex(ModelValidationError, "header_number_must_be_number_spec"):
+            HeaderFieldDefinition(HeaderFieldKind.INFO, "AF", b"INFO_AF", number="A")
+        with self.assertRaisesRegex(ModelValidationError, "header_type_token_must_be_string"):
+            HeaderFieldDefinition(HeaderFieldKind.INFO, "AF", b"INFO_AF", type_token=1)
+        with self.assertRaisesRegex(ModelValidationError, "header_description_must_be_string"):
+            HeaderFieldDefinition(HeaderFieldKind.INFO, "AF", b"INFO_AF", description=1)
+
+
 class GenotypeCallTests(unittest.TestCase):
     def test_diploid_unphased_call(self):
         call = GenotypeCall("S1", "0/2", (0, 2), ("/",))
