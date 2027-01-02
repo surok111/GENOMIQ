@@ -372,6 +372,9 @@ class VCFFieldValue:
             raise ModelValidationError("raw_field_value_must_be_string")
         if self.observed_count is not None:
             _nonnegative(self.observed_count, "observed_count")
+        if self.state == ValueState.PRESENT and isinstance(self.typed_value, tuple):
+            if self.observed_count is not None and self.observed_count != len(self.typed_value):
+                raise ModelValidationError("observed_count_must_match_typed_tuple_length")
         if self.state != ValueState.PRESENT and self.typed_value is not None:
             raise ModelValidationError("non_present_field_cannot_have_typed_value")
         values = self.typed_value if isinstance(self.typed_value, tuple) else (self.typed_value,)
