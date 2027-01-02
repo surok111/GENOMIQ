@@ -475,6 +475,14 @@ class SampleCall:
         keys = [item.field_id for item in self.format_values]
         if len(keys) != len(set(keys)):
             raise ModelValidationError("duplicate_sample_format_field")
+        gt_value = next((item for item in self.format_values if item.field_id == "GT"), None)
+        if (
+            gt_value is not None
+            and gt_value.state == ValueState.PRESENT
+            and self.genotype is not None
+            and gt_value.raw_value != self.genotype.raw_gt
+        ):
+            raise ModelValidationError("sample_gt_raw_value_must_match_genotype")
 
 
 @dataclass(frozen=True, slots=True)
