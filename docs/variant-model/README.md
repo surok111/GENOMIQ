@@ -8,7 +8,7 @@ It is deliberately separate from:
 - the parser, which owns file decoding, streaming, syntax parsing and parser diagnostics;
 - the canonical `GenomicObject` registry, which models biological/genomic entities and versioned representations;
 - the Normalization Engine, which creates reference-dependent derived representations;
-- the source-artifact store, which owns the original file bytes and exact byte-for-byte recovery.
+- the source-artifact storage boundary. The current WES/WGS path stores artifact metadata and source-record text, but does not yet provide byte-exact original-file storage; see `source-persistence-audit.md`.
 
 The initial implementation is parser-independent. It defines domain values and invariants only. No new parser and no Parser → Variant Model adapter are introduced until the tech lead's parser output contract is confirmed.
 
@@ -16,7 +16,7 @@ The initial implementation is parser-independent. It defines domain values and i
 
 | Type | Responsibility |
 |---|---|
-| `SourceArtifact` | Immutable artifact identity metadata: SHA-256, size, format and import metadata. Original bytes live in the artifact store. |
+| `SourceArtifact` | Immutable artifact identity metadata: SHA-256, size, format and import metadata. It is not a byte store; exact recovery requires the separately implemented artifact-storage service. |
 | `VCFHeader` | Raw header lines in source order, fixed columns, sample order and typed header declarations. |
 | `HeaderFieldDefinition` | One INFO/FORMAT/FILTER/ALT/contig declaration, retaining the original declaration line and Number/Type tokens. |
 | `SourceVariantRecord` | One source record, raw line/fields, original POS, ordered ALT tokens, typed INFO/FORMAT/sample projection and diagnostics. |
@@ -27,8 +27,8 @@ The initial implementation is parser-independent. It defines domain values and i
 
 ## Critical invariants
 
-1. The source artifact's original bytes are authoritative. The typed model is an interpretation, never a replacement.
-2. Exact original-file recovery uses the stored bytes and verified SHA-256. Re-serializing typed objects is not byte-exact recovery.
+1. If retained, the source artifact's original bytes are authoritative. The typed model is an interpretation, never a replacement. Current WES/WGS persistence does not yet guarantee that byte retention.
+2. Exact original-file recovery is possible only when the original bytes are retained and their SHA-256 is verified. Current WES/WGS persistence stores the digest but not the uploaded bytes. Re-serializing typed objects or retained line text is not byte-exact recovery.
 3. VCF POS remains one-based in the source model. Internal intervals use zero-based half-open coordinates in the appropriate downstream model and require explicit adapters.
 4. ALT indexes are one-based and stable. Splitting a multiallelic record must not renumber genotype indexes or detach them from the original ALT list.
 5. GT preserves raw spelling, ploidy, missing alleles and each phase separator. Partial missing calls are not converted to reference calls.
@@ -60,7 +60,7 @@ The source model records the declaration and observed value count. The parser/ad
 - [x] Header/record binding diagnostics.
 - [ ] Review and align the Parser → Variant Model contract with the tech lead.
 - [ ] Add the adapter for the agreed parser output.
-- [ ] Add persistence mapping after the existing WES/WGS and Reference Core schemas are reconciled.
+- [ ] Implement/confirm a byte-retention artifact store and persistence mapping after the existing WES/WGS and Reference Core schemas are reconciled.
 - [ ] Add round-trip integration and real-file/adversarial validation.
 
 ## Current implementation limitation
